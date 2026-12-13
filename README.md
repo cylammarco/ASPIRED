@@ -70,10 +70,13 @@ See the examples of these use cases at [aspired-example](https://github.com/cyla
 * [scipy](https://scipy.org/) >= 1.9
 * [astropy](https://github.com/astropy/astropy) >= 5.3
 * [astroscrappy](https://github.com/astropy/astroscrappy) >= 1.1
-* [ccdproc](https://github.com/astropy/ccdproc)
-* [plotly](https://github.com/plotly/plotly.py) >= 5.24
-* [rascal](https://github.com/jveitchmichaelis/rascal) >= 0.3.10, < 4.0
+* [ccdproc](https://github.com/astropy/ccdproc) >= 2.3, != 2.4.0
+* [matplotlib](https://matplotlib.org/) >= 3.8
+* [plotly](https://github.com/plotly/plotly.py) >= 6.1
+* [kaleido](https://github.com/plotly/Kaleido) >= 1.2
+* [rascal](https://github.com/jveitchmichaelis/rascal) >= 0.3.11, < 0.4
 * [spectresc](https://github.com/cylammarco/SpectResC) >= 1.1
+* [specutils](https://specutils.readthedocs.io/) >= 1.8
 * [statsmodels](https://www.statsmodels.org/stable/index.html) >= 0.13
 
 ## Installation

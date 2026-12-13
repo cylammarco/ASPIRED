@@ -159,7 +159,7 @@ def _to_array(values):
     return array.reshape(-1) if array.ndim == 0 else array
 
 
-def _plotly_scale_buttons():
+def _plotly_scale_buttons(initial_scale: str):
     """
     Build the plotly buttons that switch the y-axis between log and linear.
 
@@ -168,14 +168,19 @@ def _plotly_scale_buttons():
     log_button = dict(
         label="Log Scale",
         method="relayout",
-        args=[{"yaxis.type": "log", "title.text": "Log scale"}],
+        args=[{"yaxis.type": "log"}],
     )
     linear_button = dict(
         label="Linear Scale",
         method="relayout",
-        args=[{"yaxis.type": "linear", "title.text": "Linear scale"}],
+        args=[{"yaxis.type": "linear"}],
     )
-    return [dict(active=0, buttons=[log_button, linear_button])]
+    return [
+        dict(
+            active=0 if initial_scale == "log" else 1,
+            buttons=[log_button, linear_button],
+        )
+    ]
 
 
 def _plotly_trace(trace: Trace, axis_suffix: str, secondary: bool):
@@ -323,8 +328,10 @@ def render_plotly(spec: FigureSpec):
         for trace in panel.traces:
             fig.add_trace(_plotly_trace(trace, suffix, trace.secondary))
         fig.update_layout(**_plotly_axes_layout(panel, index))
-    if spec.scale_toggle:
-        fig.update_layout(updatemenus=_plotly_scale_buttons())
+    if spec.scale_toggle and spec.panels:
+        fig.update_layout(
+            updatemenus=_plotly_scale_buttons(spec.panels[0].yscale)
+        )
     return fig
 
 

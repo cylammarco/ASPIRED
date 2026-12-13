@@ -126,8 +126,9 @@ class ImageReducer:
             )
 
         self.handler.setFormatter(formatter)
-        if self.logger.hasHandlers():
-            self.logger.handlers.clear()
+        for old_handler in self.logger.handlers[:]:
+            self.logger.removeHandler(old_handler)
+            old_handler.close()
 
         self.logger.addHandler(self.handler)
 
@@ -357,6 +358,9 @@ class ImageReducer:
             elif ftype == "ascii":
                 self.delimiter = " "
 
+            else:
+                raise ValueError("ftype must be 'csv', 'tsv', or 'ascii'.")
+
         # import file with first column as image type and second column as
         # file path
         if isinstance(filelist, str):
@@ -368,12 +372,7 @@ class ImageReducer:
 
             self.logger.debug("The filelist is: %s", self.filelist)
 
-            # Check if running on Windows
-            if os.name == "nt":
-                self.filelist_abspath = self.filelist.rsplit("\\", 1)[0]
-
-            else:
-                self.filelist_abspath = self.filelist.rsplit("/", 1)[0]
+            self.filelist_abspath = os.path.dirname(self.filelist)
 
             self.logger.debug(
                 "The absolute path of the filelist is: %s",
@@ -401,7 +400,7 @@ class ImageReducer:
                 raise RuntimeError(error_msg)
 
         elif isinstance(filelist, np.ndarray):
-            self.filelist = filelist
+            self.filelist = np.atleast_2d(filelist)
             self.filelist_abspath = ""
             self.logger.info("Loading filelist from an numpy.ndarray.")
             if np.shape(self.filelist)[1] == 3:
@@ -1627,18 +1626,40 @@ class ImageReducer:
         # If there is no science frames, nothing to process.
         assert self.light_list.size > 0, "There is no light frame."
 
+        # A filelist can be loaded more than once; previous frames must not
+        # become part of the new reduction.
+        for frame_type in ("light", "arc", "dark", "flat", "bias"):
+            setattr(self, f"{frame_type}_ccddata", [])
+            setattr(self, f"{frame_type}_header", [])
+            setattr(self, f"{frame_type}_filename", [])
+        for frame_type in ("light", "arc", "dark", "flat"):
+            setattr(self, f"{frame_type}_time", [])
+        for frame_type in ("light", "arc", "dark", "flat", "bias"):
+            setattr(self, f"{frame_type}_main", None)
+        self.flat_reduced = self.light_reduced = self.image_fits = None
+        self.bad_pixel_mask = self.saturation_mask = self.bad_mask = None
+        self.bad_pixels = self.saturated = self.pixel_healed = False
+        self.light_total_time = self.dark_total_time = self.flat_total_time = (
+            0.0
+        )
+        self.light_average_time = 0.0
+        self.light_stack_weighted = False
+        self.dark_stack_weighted = False
+        self.flat_stack_weighted = False
+
         # Only load the science data, other types of image data are loaded by
         # separate methods.
         for i in range(self.light_list.size):
             # Open all the light frames
             self.logger.debug("Loading light frame: %s.", self.light_list[i])
-            light = fits.open(self.light_list[i])[self.light_hdunum[i]]
-
-            (
-                light_data,
-                light_header,
-                light_exposure_time,
-            ) = self._get_data_and_header(light, self.exptime_light_keyword)
+            with fits.open(self.light_list[i]) as hdul:
+                (
+                    light_data,
+                    light_header,
+                    light_exposure_time,
+                ) = self._get_data_and_header(
+                    hdul[self.light_hdunum[i]], self.exptime_light_keyword
+                )
             self.add_light(light_data, light_header, light_exposure_time)
 
             # Cosmic ray cleaning
@@ -1713,9 +1734,9 @@ class ImageReducer:
 
             self.logger.debug(
                 "Appending light filename: %s.",
-                self.light_list[i].split("/")[-1],
+                os.path.basename(self.light_list[i]),
             )
-            self.light_filename.append(self.light_list[i].split("/")[-1])
+            self.light_filename.append(os.path.basename(self.light_list[i]))
 
             saturation_mask, saturated = create_cutoff_mask(
                 self.light_ccddata[i].data,
@@ -1745,18 +1766,19 @@ class ImageReducer:
             # Combine the arcs
             for i in range(self.arc_list.size):
                 # Open all the light frames
-                arc = fits.open(self.arc_list[i])[self.arc_hdunum[i]]
-
-                arc_data, arc_header, _ = self._get_data_and_header(arc)
+                with fits.open(self.arc_list[i]) as hdul:
+                    arc_data, arc_header, _ = self._get_data_and_header(
+                        hdul[self.arc_hdunum[i]]
+                    )
                 self.add_arc(arc_data, arc_header)
 
                 self.logger.debug("Arc frame header: %s.", self.arc_header[i])
 
                 self.logger.debug(
                     "Appending arc filename: %s.",
-                    self.arc_list[i].split("/")[-1],
+                    os.path.basename(self.arc_list[i]),
                 )
-                self.arc_filename.append(self.arc_list[i].split("/")[-1])
+                self.arc_filename.append(os.path.basename(self.arc_list[i]))
 
             # combine the arc frames
             self.arc_main, _ = self.combine_arc()
@@ -1765,13 +1787,14 @@ class ImageReducer:
         if len(self.dark_list) > 0:
             for i in range(self.dark_list.size):
                 # Open all the dark frames
-                dark = fits.open(self.dark_list[i])[self.dark_hdunum[i]]
-
-                (
-                    dark_data,
-                    dark_header,
-                    dark_exposure_time,
-                ) = self._get_data_and_header(dark, self.exptime_dark_keyword)
+                with fits.open(self.dark_list[i]) as hdul:
+                    (
+                        dark_data,
+                        dark_header,
+                        dark_exposure_time,
+                    ) = self._get_data_and_header(
+                        hdul[self.dark_hdunum[i]], self.exptime_dark_keyword
+                    )
                 self.add_dark(dark_data, dark_header, dark_exposure_time)
 
                 self.logger.debug(
@@ -1780,9 +1803,9 @@ class ImageReducer:
 
                 self.logger.debug(
                     "Appending dark filename: %s.",
-                    self.dark_list[i].split("/")[-1],
+                    os.path.basename(self.dark_list[i]),
                 )
-                self.dark_filename.append(self.dark_list[i].split("/")[-1])
+                self.dark_filename.append(os.path.basename(self.dark_list[i]))
 
             # combine the arc frames
             self.dark_main, self.dark_stack_weighted = self.combine_dark()
@@ -1791,13 +1814,14 @@ class ImageReducer:
         if len(self.flat_list) > 0:
             for i in range(self.flat_list.size):
                 # Open all the flatfield frames
-                flat = fits.open(self.flat_list[i])[self.flat_hdunum[i]]
-
-                (
-                    flat_data,
-                    flat_header,
-                    flat_exposure_time,
-                ) = self._get_data_and_header(flat, self.exptime_flat_keyword)
+                with fits.open(self.flat_list[i]) as hdul:
+                    (
+                        flat_data,
+                        flat_header,
+                        flat_exposure_time,
+                    ) = self._get_data_and_header(
+                        hdul[self.flat_hdunum[i]], self.exptime_flat_keyword
+                    )
                 self.add_flat(flat_data, flat_header, flat_exposure_time)
 
                 self.logger.debug(
@@ -1806,9 +1830,9 @@ class ImageReducer:
 
                 self.logger.debug(
                     "Appending flat filename: %s.",
-                    self.flat_list[i].split("/")[-1],
+                    os.path.basename(self.flat_list[i]),
                 )
-                self.flat_filename.append(self.flat_list[i].split("/")[-1])
+                self.flat_filename.append(os.path.basename(self.flat_list[i]))
 
             # combine the arc frames
             self.flat_main, self.flat_stack_weighted = self.combine_flat()
@@ -1817,9 +1841,10 @@ class ImageReducer:
         if len(self.bias_list) > 0:
             for i in range(self.bias_list.size):
                 # Open all the flatfield frames
-                bias = fits.open(self.bias_list[i])[self.bias_hdunum[i]]
-
-                bias_data, bias_header, _ = self._get_data_and_header(bias)
+                with fits.open(self.bias_list[i]) as hdul:
+                    bias_data, bias_header, _ = self._get_data_and_header(
+                        hdul[self.bias_hdunum[i]]
+                    )
                 self.add_bias(bias_data, bias_header)
 
                 self.logger.debug(
@@ -1828,9 +1853,9 @@ class ImageReducer:
 
                 self.logger.debug(
                     "Appending flat filename: %s.",
-                    self.bias_list[i].split("/")[-1],
+                    os.path.basename(self.bias_list[i]),
                 )
-                self.bias_filename.append(self.bias_list[i].split("/")[-1])
+                self.bias_filename.append(os.path.basename(self.bias_list[i]))
 
             # combine the arc frames
             self.bias_main = self.combine_bias()
@@ -2804,10 +2829,9 @@ class ImageReducer:
 
         """
 
-        if filename[-5:] == ".fits":
-            filename = filename[:-5]
-        if filename[-4:] == ".fit":
-            filename = filename[:-4]
+        stem, suffix = os.path.splitext(filename)
+        if suffix.lower() in (".fits", ".fit", ".fts"):
+            filename = stem
 
         self.create_image_fits()
         self.image_fits = fits.PrimaryHDU(
@@ -2840,10 +2864,9 @@ class ImageReducer:
 
         """
 
-        if filename[-5:] == ".fits":
-            filename = filename[:-5]
-        if filename[-4:] == ".fit":
-            filename = filename[:-4]
+        stem, suffix = os.path.splitext(filename)
+        if suffix.lower() in (".fits", ".fit", ".fts"):
+            filename = stem
 
         bad_mask_fits = fits.PrimaryHDU(self.bad_mask.astype("int"))
         bad_pixel_mask_fits = fits.ImageHDU(self.bad_pixel_mask.astype("int"))

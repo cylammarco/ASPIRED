@@ -2,19 +2,8 @@
 import glob
 import json
 import os
-import sys
 
-try:
-    base_dir = os.path.abspath(os.path.dirname(__file__))
-except:
-    base_dir = os.path.abspath(os.path.dirname(__name__))
-
-sys.path.insert(0, os.path.join(base_dir, ".."))
-
-from aspired.standard_list import library_list
-from astropy import units as u
-from astropy.coordinates import SkyCoord
-from astroquery.simbad import Simbad
+base_dir = os.path.abspath(os.path.dirname(__file__))
 
 # ignore for now
 # (1) a dictionary to match names to unique names (the search is one-to-one)
@@ -50,7 +39,21 @@ library_rank = {
 }
 
 
-filelist = glob.glob("*filename-to-identifier.json")
+filelist = glob.glob(os.path.join(base_dir, "*filename-to-identifier.json"))
+with open(os.path.join(base_dir, "lib_to_filename.json")) as handle:
+    previous_libraries = list(json.load(handle))
+with open(
+    os.path.join(base_dir, "lib_filename_to_designation_position.json")
+) as handle:
+    previous_positions = json.load(handle)
+library_order = {
+    library: index for index, library in enumerate(previous_libraries)
+}
+filelist.sort(
+    key=lambda path: library_order.get(
+        os.path.basename(path).split("-")[0], len(library_order)
+    )
+)
 
 
 # Create dictionary for libraries to filenames
@@ -63,25 +66,31 @@ designation_to_lib_filename = {}
 designation_to_position = {}
 
 for json_filename in filelist:
-    data = json.load(open(json_filename, encoding="ascii"))
-    lib_name = json_filename.split("-")[0]
+    with open(json_filename, encoding="ascii") as handle:
+        data = json.load(handle)
+    lib_name = os.path.basename(json_filename).split("-")[0]
     lib_to_filename[lib_name] = list(data.keys())
     for k, v in data.items():
-        if lib_name == "irafblackbody":
-            ra = 0.0
-            dec = 0.0
-        else:
-            _ra, _dec = Simbad.query_object(v[0])["RA", "DEC"].items()
-            c = SkyCoord(
-                _ra[-1].data.data[0] + " " + _dec[-1].data.data[0],
-                unit=(u.hourangle, u.deg),
-            )
-            ra = c.ra.value
-            dec = c.dec.value
-        lib_to_designation[lib_name] = [d.replace(" ", "").lower() for d in v]
-        lib_filename_to_designation_position[lib_name + "/" + k] = [
-            [d.replace(" ", "").lower(), ra, dec] for d in v
-        ]
+        aliases = [d.replace(" ", "").lower() for d in v]
+        key = lib_name + "/" + k
+        positions = previous_positions.get(key)
+        if positions is None or [row[0] for row in positions] != aliases:
+            if lib_name == "irafblackbody":
+                ra = dec = 0.0
+            else:
+                from astropy import units as u
+                from astropy.coordinates import SkyCoord
+                from astroquery.simbad import Simbad
+
+                _ra, _dec = Simbad.query_object(v[0])["RA", "DEC"].items()
+                coordinate = SkyCoord(
+                    _ra[-1].data.data[0] + " " + _dec[-1].data.data[0],
+                    unit=(u.hourangle, u.deg),
+                )
+                ra, dec = coordinate.ra.value, coordinate.dec.value
+            positions = [[alias, ra, dec] for alias in aliases]
+        lib_to_designation.setdefault(lib_name, []).extend(aliases)
+        lib_filename_to_designation_position[key] = positions
 
 
 # Loop through the library names
@@ -96,6 +105,9 @@ for (
             designation_to_position[d.lower()] = {}
         designation_to_lib_filename[d.lower()][libname] = filename
         designation_to_position[d.lower()][libname] = [_r, _d]
+
+for lib_name, designations in lib_to_designation.items():
+    lib_to_designation[lib_name] = list(dict.fromkeys(designations))
 
 # Create dictionary for filenames to libraries
 filename_to_lib = {}
@@ -114,20 +126,24 @@ for star, libs in filename_to_lib.items():
         filename_to_lib[star], key=lambda i: library_rank[i]
     )
 
-with open("lib_to_filename.json", "w") as f:
+with open(os.path.join(base_dir, "lib_to_filename.json"), "w") as f:
     json.dump(lib_to_filename, f)
 
-with open("lib_to_designation.json", "w") as f:
+with open(os.path.join(base_dir, "lib_to_designation.json"), "w") as f:
     json.dump(lib_to_designation, f)
 
-with open("filename_to_lib.json", "w") as f:
+with open(os.path.join(base_dir, "filename_to_lib.json"), "w") as f:
     json.dump(filename_to_lib, f)
 
-with open("lib_filename_to_designation_position.json", "w") as f:
+with open(
+    os.path.join(base_dir, "lib_filename_to_designation_position.json"), "w"
+) as f:
     json.dump(lib_filename_to_designation_position, f)
 
-with open("designation_to_lib_filename.json", "w") as f:
+with open(
+    os.path.join(base_dir, "designation_to_lib_filename.json"), "w"
+) as f:
     json.dump(designation_to_lib_filename, f)
 
-with open("designation_to_position.json", "w") as f:
+with open(os.path.join(base_dir, "designation_to_position.json"), "w") as f:
     json.dump(designation_to_position, f)

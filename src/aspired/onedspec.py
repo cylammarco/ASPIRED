@@ -19,7 +19,7 @@ from spectresc import spectres
 
 from .flux_calibration import FluxCalibration
 from .plotting import FigureSpec, Panel, Trace, build_figure, finalise_figure
-from .spectrum_oneD import SpectrumOneD
+from .spectrum_oneD import SpectrumOneD, _strip_known_extension
 from .twodspec import TwoDSpec
 from .util import get_continuum
 from .wavelength_calibration import WavelengthCalibration
@@ -106,8 +106,9 @@ class OneDSpec:
             )
 
         self.handler.setFormatter(formatter)
-        if self.logger.hasHandlers():
-            self.logger.handlers.clear()
+        for old_handler in self.logger.handlers[:]:
+            self.logger.removeHandler(old_handler)
+            old_handler.close()
         self.logger.addHandler(self.handler)
 
         self.verbose = verbose
@@ -1313,13 +1314,16 @@ class OneDSpec:
         # If a filepath to a TwoDSpec output FITS is provided
         # Note that HDU0 is an empty PrimaryHDU
         if isinstance(fits_file, str):
-            fits_file = fits.open(fits_file)
+            with fits.open(fits_file, memmap=False) as hdul:
+                return self.from_fits(hdul, spec_id=spec_id, stype=stype)
 
         if not isinstance(fits_file, fits.hdu.hdulist.HDUList):
-            self.logger.critical(
+            error_msg = (
                 "A FITS file containing an HDU list is required, "
                 f"{type(fits_file)} is given"
             )
+            self.logger.critical(error_msg)
+            raise TypeError(error_msg)
 
         if "science" in stype_split:
             self.add_science_spectrum_oned(spec_id)
@@ -1752,6 +1756,7 @@ class OneDSpec:
         """
 
         stype_split = stype.split("+")
+        results = []
 
         if "science" in stype_split:
             if self.science_arc_spec_available:
@@ -1761,13 +1766,15 @@ class OneDSpec:
                     filename = "arc_lines"
 
                 for i in spec_id:
-                    if len(spec_id) == 1:
+                    if "standard" in stype_split:
+                        filename_i = filename + "_science_" + str(i)
+                    elif len(spec_id) == 1:
                         filename_i = filename
 
                     else:
                         filename_i = filename + "_" + str(i)
 
-                    self.science_wavecal[i].find_arc_lines(
+                    result = self.science_wavecal[i].find_arc_lines(
                         prominence=prominence,
                         top_n_peaks=top_n_peaks,
                         distance=distance,
@@ -1783,6 +1790,8 @@ class OneDSpec:
                         filename=filename_i,
                         open_iframe=open_iframe,
                     )
+                    if result is not None:
+                        results.append(result)
 
                     n_peaks = len(self.science_spectrum_list[i].peaks)
                     self.logger.info(
@@ -1800,7 +1809,10 @@ class OneDSpec:
 
         if "standard" in stype_split:
             if self.standard_arc_spec_available:
-                self.standard_wavecal.find_arc_lines(
+                standard_filename = filename
+                if "science" in stype_split:
+                    standard_filename = (filename or "arc_lines") + "_standard"
+                result = self.standard_wavecal.find_arc_lines(
                     prominence=prominence,
                     top_n_peaks=top_n_peaks,
                     distance=distance,
@@ -1813,9 +1825,11 @@ class OneDSpec:
                     return_jsonstring=return_jsonstring,
                     save_fig=save_fig,
                     fig_type=fig_type,
-                    filename=filename,
+                    filename=standard_filename,
                     open_iframe=open_iframe,
                 )
+                if result is not None:
+                    results.append(result)
 
                 n_peaks = len(self.standard_spectrum_list[0].peaks)
                 self.logger.info(
@@ -1829,6 +1843,10 @@ class OneDSpec:
                     "Standard arc spectrum/a are not imported."
                     "Unable to find arc lines."
                 )
+
+        if results:
+            return results[0] if len(results) == 1 else results
+        return None
 
     def inspect_arc_lines(
         self,
@@ -3619,7 +3637,9 @@ class OneDSpec:
 
         """
 
-        self.fluxcal.lookup_standard_libraries(target=target, cutoff=cutoff)
+        return self.fluxcal.lookup_standard_libraries(
+            target=target, cutoff=cutoff
+        )
 
     def load_standard(
         self,
@@ -3813,7 +3833,7 @@ class OneDSpec:
                     )
                     standard_airmass = 1.0
 
-            self.fluxcal.get_sensitivity(
+            sensitivity_func = self.fluxcal.get_sensitivity(
                 k=k,
                 method=method,
                 mask_range=mask_range,
@@ -3829,6 +3849,9 @@ class OneDSpec:
             )
             self.logger.info("Sensitivity curve computed.")
             self.sensitivity_curve_available = True
+
+            if return_function:
+                return sensitivity_func
 
         else:
             error_msg = (
@@ -4019,13 +4042,19 @@ class OneDSpec:
         """
 
         stype_split = stype.split("+")
+        results = []
 
         if self.sensitivity_curve_available:
             if "science" in stype_split:
                 spec_id = self._check_spec_id(spec_id)
 
                 for i in spec_id:
-                    self.fluxcal.apply_flux_calibration(
+                    science_filename = filename
+                    if "standard" in stype_split:
+                        science_filename = (
+                            filename or "spectrum"
+                        ) + "_science"
+                    result = self.fluxcal.apply_flux_calibration(
                         target_spectrum_oned=self.science_spectrum_list[i],
                         inspect=inspect,
                         wave_min=wave_min,
@@ -4037,11 +4066,13 @@ class OneDSpec:
                         return_jsonstring=return_jsonstring,
                         save_fig=save_fig,
                         fig_type=fig_type,
-                        filename=filename,
+                        filename=science_filename,
                         open_iframe=open_iframe,
                         plot_library=plot_library,
                         return_figure=return_figure,
                     )
+                    if result is not None:
+                        results.append(result)
                     self.science_spectrum_list[i].add_standard_header(
                         self.standard_spectrum_list[0].spectrum_header
                     )
@@ -4053,7 +4084,10 @@ class OneDSpec:
                 self.science_flux_calibrated = True
 
             if "standard" in stype_split:
-                self.fluxcal.apply_flux_calibration(
+                standard_filename = filename
+                if "science" in stype_split:
+                    standard_filename = (filename or "spectrum") + "_standard"
+                result = self.fluxcal.apply_flux_calibration(
                     target_spectrum_oned=self.standard_spectrum_list[0],
                     inspect=inspect,
                     wave_min=wave_min,
@@ -4065,11 +4099,13 @@ class OneDSpec:
                     return_jsonstring=return_jsonstring,
                     save_fig=save_fig,
                     fig_type=fig_type,
-                    filename=filename,
+                    filename=standard_filename,
                     open_iframe=open_iframe,
                     plot_library=plot_library,
                     return_figure=return_figure,
                 )
+                if result is not None:
+                    results.append(result)
                 self.standard_spectrum_list[0].add_standard_header(
                     self.standard_spectrum_list[0].spectrum_header
                 )
@@ -4085,6 +4121,10 @@ class OneDSpec:
                 "Sensitivity function is not available, "
                 "flux calibration is not possible."
             )
+
+        if results:
+            return results[0] if len(results) == 1 else results
+        return None
 
     def _min_std(
         self,
@@ -5210,7 +5250,7 @@ class OneDSpec:
 
         else:
             filename = files("aspired").joinpath(
-                f"extinction/{location.lower()}_atm_extinct.txt"
+                "extinction", f"{location.lower()}_atm_extinct.txt"
             )
             extinction_table = np.loadtxt(filename, delimiter=",")
             self.extinction_func = interp1d(
@@ -7857,7 +7897,9 @@ class OneDSpec:
         """
 
         # Fix the names and extensions
-        filename = os.path.splitext(filename)[0]
+        filename = _strip_known_extension(
+            filename, (".fits", ".fit", ".fts", ".csv")
+        )
 
         # If output is *, chamge it to everything
         if output == "*":
@@ -8074,7 +8116,9 @@ class OneDSpec:
         """
 
         # Fix the names and extensions
-        filename = os.path.splitext(filename)[0]
+        filename = _strip_known_extension(
+            filename, (".fits", ".fit", ".fts", ".csv")
+        )
 
         # If output is *, chamge it to everything
         if output == "*":

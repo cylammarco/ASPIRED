@@ -21,6 +21,26 @@ Version 0.6.0
     call with ``plot_library``; ``return_figure`` returns the figure object.
     All plotting code now lives in ``aspired.plotting``.
 
+* Bug fixes:
+
+  * Standard-star lookup now returns matches from every applicable library,
+    respects an explicitly requested library, and reports unavailable stars.
+    Catalog mappings were regenerated and five entries with missing source
+    files were removed. All remaining standards load as flux or magnitude.
+  * Reloading an image filelist clears previous frames and reduction state.
+    Single-row array filelists work, and invalid filelist types raise an error.
+    ImageReducer records frame filenames and resolves filelist parents
+    correctly on Windows.
+  * FITS readers close opened files. TwoDSpec rejects one-dimensional FITS
+    arc images and bad-pixel masks with a clear error.
+  * FITS and CSV exports retain periods in filename stems and handle filenames
+    without a parent directory. Arc-line and flux-calibration plots for science
+    and standard spectra get distinct names; affected wrappers return requested
+    figures or JSON strings.
+  * Flux calibration handles missing optional count uncertainties. Plotly's
+    scale menu starts on the current scale and preserves the figure title.
+    Replaced logger file handlers are closed.
+
 * Other changes:
 
   * matplotlib is a new dependency and plotly requires version 6.1 or later.
@@ -31,6 +51,10 @@ Version 0.6.0
   * Updated standard-star matching, spectral resampling, and line-spread
     function handling.
   * Updated dependency and Python-version support for current releases.
+  * Fixed build metadata and documentation paths; installation instructions
+    reflect supported Python versions and dependencies.
+  * GitHub Actions tests use supported macOS 15/26 and Ubuntu 24.04/26.04
+    runner images.
 
 
 Version 0.5.1

@@ -1,7 +1,8 @@
 Installation
 ============
 
-Make sure your pip is linked to python 3.6+, you may need to use pip3 instead.
+Make sure your pip is linked to Python 3.10 or newer; you may need to use
+``pip3`` instead.
 
 PyPI
 ----
@@ -20,8 +21,8 @@ To install the stable version on the main branch, use
 
 `pip install git+https://github.com/cylammarco/ASPIRED.git`
 
-or the development (dev) branch with
+or the development branch with
 
-`pip install git+https://github.com/cylammarco/ASPIRED.git@dev`.
+`pip install git+https://github.com/cylammarco/ASPIRED.git@dev-0.6.X`.
 
 See more at the `GitHub <https://github.com/cylammarco/ASPIRED>`_ page.

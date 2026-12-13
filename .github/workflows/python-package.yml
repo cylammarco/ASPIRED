@@ -5,9 +5,9 @@ name: Python package
 
 on:
   push:
-    branches: [main, dev-0.6.X, dev-0.5.X, dev-0.4.X]
+    branches: [main, dev-0.6.X]
   pull_request:
-    branches: [main, dev-0.6.X, dev-0.5.X, dev-0.4.X]
+    branches: [main, dev-0.6.X]
   schedule:
     - cron: '0 0 * * 0'
 
@@ -19,7 +19,7 @@ jobs:
       MPLBACKEND: Agg
     strategy:
       matrix:
-        os: [macos-14, macos-15, macos-26, ubuntu-22.04, ubuntu-24.04, windows-2022, windows-2025]
+        os: [macos-15, macos-26, ubuntu-24.04, ubuntu-26.04, windows-2022, windows-2025]
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
 
     steps:
