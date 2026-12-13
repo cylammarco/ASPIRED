@@ -51,6 +51,8 @@ Version 0.6.0
   * Updated dependency and Python-version support for current releases.
   * Fixed build metadata and documentation paths; installation instructions
     reflect supported Python versions and dependencies.
+  * GitHub Actions tests use supported macOS 15/26 and Ubuntu 24.04/26.04
+    runner images.
 
 
 Version 0.5.1
