@@ -8,6 +8,7 @@ import datetime
 import logging
 import os
 from itertools import chain
+from types import SimpleNamespace
 from typing import Union
 
 import numpy as np
@@ -36,7 +37,7 @@ from .plotting import (
     build_figure,
     finalise_figure,
 )
-from .spectrum_oneD import SpectrumOneD
+from .spectrum_oneD import SpectrumOneD, _strip_known_extension
 from .util import bfixpix, create_bad_pixel_mask
 
 __all__ = ["TwoDSpec"]
@@ -214,8 +215,9 @@ class TwoDSpec:
             )
 
         self.handler.setFormatter(formatter)
-        if self.logger.hasHandlers():
-            self.logger.handlers.clear()
+        for old_handler in self.logger.handlers[:]:
+            self.logger.removeHandler(old_handler)
+            old_handler.close()
         self.logger.addHandler(self.handler)
 
         self.img = None
@@ -443,15 +445,13 @@ class TwoDSpec:
                 hdunum = 0
 
             # Load the file and dereference it afterwards
-            fitsfile_tmp = fits.open(filepath)[hdunum]
-            self.img = copy.deepcopy(fitsfile_tmp.data)
-            self.set_header(copy.deepcopy(fitsfile_tmp.header))
+            with fits.open(filepath) as hdul:
+                self.img = copy.deepcopy(hdul[hdunum].data)
+                self.set_header(copy.deepcopy(hdul[hdunum].header))
             logging.info(
                 "Loaded data from: %s, with hdunum: %s", filepath, hdunum
             )
             self.bad_mask = create_bad_pixel_mask(self.img)[0]
-
-            fitsfile_tmp = None
 
         elif data is None:
             pass
@@ -1266,11 +1266,10 @@ class TwoDSpec:
                 hdunum = 0
 
             # Load the file and dereference it afterwards
-            fitsfile_tmp = fits.open(filepath)[hdunum]
-            if isinstance(fitsfile_tmp, fits.hdu.hdulist.HDUList):
-                fitsfile_tmp = fitsfile_tmp[0]
-                self.logger.warning(
-                    "An HDU list is provided, only the first HDU will be read."
+            with fits.open(filepath) as hdul:
+                fitsfile_tmp = SimpleNamespace(
+                    data=np.array(hdul[hdunum].data, copy=True),
+                    header=hdul[hdunum].header.copy(),
                 )
             fitsfile_tmp_shape = np.shape(fitsfile_tmp.data)
 
@@ -1290,11 +1289,14 @@ class TwoDSpec:
                 self.logger.debug("arc.data is 1 dimensional.")
                 # In case it in a multiple extension format, we take the
                 # first one only
-                if len(np.shape(fitsfile_tmp.data[0]) == 3):
+                if len(np.shape(fitsfile_tmp.data[0])) == 3:
                     self.bad_mask = fitsfile_tmp.data[0][0]
 
-                else:
+                elif len(np.shape(fitsfile_tmp.data[0])) == 2:
                     self.bad_mask = fitsfile_tmp.data[0]
+
+                else:
+                    raise ValueError("Bad mask FITS must contain a 2D image.")
 
             else:
                 error_msg = (
@@ -1383,11 +1385,10 @@ class TwoDSpec:
                 hdunum = 0
 
             # Load the file and dereference it afterwards
-            fitsfile_tmp = fits.open(filepath)[hdunum]
-            if isinstance(fitsfile_tmp, fits.hdu.hdulist.HDUList):
-                fitsfile_tmp = fitsfile_tmp[0]
-                self.logger.warning(
-                    "An HDU list is provided, only the first HDU will be read."
+            with fits.open(filepath) as hdul:
+                fitsfile_tmp = SimpleNamespace(
+                    data=np.array(hdul[hdunum].data, copy=True),
+                    header=hdul[hdunum].header.copy(),
                 )
 
             fitsfile_tmp_shape = np.shape(fitsfile_tmp.data)
@@ -1410,13 +1411,16 @@ class TwoDSpec:
                 self.logger.debug("arc.data is 1 dimensional.")
                 # In case it in a multiple extension format, we take the
                 # first one only
-                if len(np.shape(fitsfile_tmp.data[0]) == 3):
+                if len(np.shape(fitsfile_tmp.data[0])) == 3:
                     self.arc = fitsfile_tmp.data[0][0]
-                    self.set_arc_header(fitsfile_tmp[0].header)
+                    self.set_arc_header(fitsfile_tmp.header)
+
+                elif len(np.shape(fitsfile_tmp.data[0])) == 2:
+                    self.arc = fitsfile_tmp.data[0]
+                    self.set_arc_header(fitsfile_tmp.header)
 
                 else:
-                    self.arc = fitsfile_tmp.data[0]
-                    self.set_arc_header(fitsfile_tmp[0].header)
+                    raise ValueError("Arc FITS must contain a 2D image.")
 
             else:
                 error_msg = (
@@ -4732,7 +4736,9 @@ class TwoDSpec:
             output = "trace+count+weight_map+arc_spec"
 
         if filename is not None:
-            filename = os.path.splitext(filename)[0]
+            filename = _strip_known_extension(
+                filename, (".fits", ".fit", ".fts", ".csv")
+            )
 
         else:
             filename = "TwoDSpecExtracted_" + output
@@ -4800,7 +4806,9 @@ class TwoDSpec:
             output = "trace+count+weight_map+arc_spec"
 
         if filename is not None:
-            filename = os.path.splitext(filename)[0]
+            filename = _strip_known_extension(
+                filename, (".fits", ".fit", ".fts", ".csv")
+            )
 
         else:
             filename = "TwoDSpecExtracted_" + output

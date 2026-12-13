@@ -23,7 +23,7 @@ from .plotting import (
     build_figure,
     finalise_figure,
 )
-from .spectrum_oneD import SpectrumOneD
+from .spectrum_oneD import SpectrumOneD, _strip_known_extension
 
 base_dir = os.path.dirname(__file__)
 
@@ -114,8 +114,9 @@ class StandardLibrary:
             )
 
         self.handler.setFormatter(formatter)
-        if self.logger.hasHandlers():
-            self.logger.handlers.clear()
+        for old_handler in self.logger.handlers[:]:
+            self.logger.removeHandler(old_handler)
+            old_handler.close()
         self.logger.addHandler(self.handler)
 
         self.verbose = verbose
@@ -144,32 +145,23 @@ class StandardLibrary:
 
         """
 
-        self.designation_to_lib_filename = json.load(
-            open(
-                files("aspired").joinpath(
-                    "standards/designation_to_lib_filename.json"
-                ),
-                encoding="ascii",
-            )
-        )
-        self.lib_to_filename = json.load(
-            open(
-                files("aspired").joinpath("standards/lib_to_filename.json"),
-                encoding="ascii",
-            )
-        )
-        self.lib_to_designation = json.load(
-            open(
-                files("aspired").joinpath("standards/lib_to_designation.json"),
-                encoding="ascii",
-            )
-        )
-        self.filename_to_lib = json.load(
-            open(
-                files("aspired").joinpath("standards/filename_to_lib.json"),
-                encoding="ascii",
-            )
-        )
+        standards = files("aspired").joinpath("standards")
+        with standards.joinpath("designation_to_lib_filename.json").open(
+            encoding="ascii"
+        ) as handle:
+            self.designation_to_lib_filename = json.load(handle)
+        with standards.joinpath("lib_to_filename.json").open(
+            encoding="ascii"
+        ) as handle:
+            self.lib_to_filename = json.load(handle)
+        with standards.joinpath("lib_to_designation.json").open(
+            encoding="ascii"
+        ) as handle:
+            self.lib_to_designation = json.load(handle)
+        with standards.joinpath("filename_to_lib.json").open(
+            encoding="ascii"
+        ) as handle:
+            self.filename_to_lib = json.load(handle)
 
         self.designation_list = self.designation_to_lib_filename.keys()
         self.lib_list = self.lib_to_filename.keys()
@@ -200,6 +192,15 @@ class StandardLibrary:
 
         filepath = os.path.join(base_dir, "standards", folder, filename)
 
+        flux_table_for_magnitude = False
+        if self.ftype == "mag" and not os.path.isfile(filepath):
+            flux_path = os.path.join(
+                base_dir, "standards", folder, "f" + filename[1:]
+            )
+            if os.path.isfile(flux_path):
+                filepath = flux_path
+                flux_table_for_magnitude = True
+
         _f = np.loadtxt(filepath)
 
         self.standard_wave_true = _f[:, 0]
@@ -208,6 +209,11 @@ class StandardLibrary:
         if self.ftype == "flux":
             if self.library != "esoxshooter":
                 self.standard_fluxmag_true /= 10.0**16.0
+        elif flux_table_for_magnitude:
+            flux = self.standard_fluxmag_true / 10.0**16.0
+            self.standard_fluxmag_true = -2.5 * np.log10(
+                flux * 3.33564095e4 * self.standard_wave_true**2 / 3630.780548
+            )
 
     def _get_ing_standard(self):
         """
@@ -234,32 +240,39 @@ class StandardLibrary:
                 filename += "a"
 
         else:
-            filename += "a"
+            if filename.endswith(("old", "new")):
+                filename = filename[:-3] + "a" + filename[-3:]
+            elif not filename.endswith("a"):
+                filename += "a"
 
         # the extension
         filename += "." + extension
 
         filepath = os.path.join(base_dir, "standards", folder, filename)
 
-        _f = open(filepath, encoding="ascii")
         wave = []
         fluxmag = []
-        for line in _f.readlines():
-            if line[0] in ["*", "S"]:
-                if line.startswith("SET .Z.UNITS = "):
-                    # remove all special characters and white spaces
-                    unit = "".join(
-                        e for e in line.split('"')[1].lower() if e.isalnum()
-                    )
+        unit = None
+        with open(filepath, encoding="ascii") as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                if line[0] in ["*", "S"]:
+                    if line.startswith("SET .Z.UNITS = "):
+                        # remove all special characters and white spaces
+                        unit = "".join(
+                            e
+                            for e in line.split('"')[1].lower()
+                            if e.isalnum()
+                        )
 
-            else:
-                _li = line.strip().strip(":").split()
-                wave.append(_li[0])
-                fluxmag.append(_li[1])
-
-        _f.close()
-        self.standard_wave_true = np.array(wave).astype("float")
-        self.standard_fluxmag_true = np.array(fluxmag).astype("float")
+                else:
+                    values = line.strip().strip(":").split()
+                    if values[1] != "-":
+                        wave.append(float(values[0]))
+                        fluxmag.append(float(values[1]))
+        self.standard_wave_true = np.asarray(wave, dtype=float)
+        self.standard_fluxmag_true = np.asarray(fluxmag, dtype=float)
 
         # See https://www.stsci.edu/~strolger/docs/UNITS.txt for the unit
         # conversion.
@@ -306,7 +319,9 @@ class StandardLibrary:
 
         # file name and extension
         filename = (
-            self.designation_to_lib_filename[self.designation][self.library]
+            self.designation_to_lib_filename[self.designation][
+                self.library
+            ].lower()
             + ".dat"
         )
 
@@ -349,20 +364,12 @@ class StandardLibrary:
 
         """
 
-        library_list = []
-        filename_list = []
-
         if not isinstance(target, str):
-            error_msg = (
-                f"Target name has to be of type str, {type(target)} is"
-                " provided."
-            )
-            self.logger.critical(error_msg)
+            raise TypeError(f"Target name must be str, got {type(target)}.")
 
         # If the provided designation exists
         if target.lower() in self.designation_list:
-            _filename_list = self.designation_to_lib_filename[target.lower()]
-
+            designation_list = [target.lower()]
             exact_match = True
 
         else:
@@ -376,38 +383,36 @@ class StandardLibrary:
                 cutoff=cutoff,
             )
 
-            for designation in designation_list:
-                _filename_list = self.designation_to_lib_filename[designation]
-
             exact_match = False
 
-        for libname, filename in _filename_list.items():
-            filename_list.append(filename)
-            library_list.append(libname)
-
-        if len(filename_list) > 0:
-            self.logger.warning(
-                "Requested standard star cannot be found, a list of"
-                " the closest matching names are returned:"
-                f" {filename_list}."
-            )
-        else:
+        if not designation_list:
             error_msg = (
-                (
-                    "Please check the name of your standard star, nothing "
-                    f"share a similarity above {cutoff}."
-                ),
+                "Please check the name of your standard star; nothing "
+                f"shares a similarity above {cutoff}."
             )
             self.logger.critical(error_msg)
             raise ValueError(error_msg)
 
-        # Return pair(s) of filename and library
-        return [
-            (f, li) for li, f in zip(library_list, filename_list)
-        ], exact_match
+        matches = []
+        for designation in designation_list:
+            for library, filename in self.designation_to_lib_filename[
+                designation
+            ].items():
+                pair = (filename, library)
+                if pair not in matches:
+                    matches.append(pair)
+
+        if not exact_match:
+            self.logger.warning(
+                "Requested standard star cannot be found, a list of"
+                " the closest matching names are returned:"
+                f" {designation_list}."
+            )
+
+        return matches, exact_match
 
     def lookup_closet_match_in_library(
-        self, target: str, library: str, cutoff: float = 0.2
+        self, target: str, library: str, cutoff: float = 0.4
     ):
         """
         Check if the requested standard and library exist. Only if the
@@ -431,28 +436,36 @@ class StandardLibrary:
         """
 
         # Load the list of libraries
-        library_name = difflib.get_close_matches(
-            library, list(self.lib_to_designation.keys()), n=1, cutoff=cutoff
-        )
+        if not isinstance(target, str) or not isinstance(library, str):
+            raise TypeError("target and library must be strings.")
+        library_name = library.replace("_", "").lower()
+        if library_name not in self.lib_to_designation:
+            matches = difflib.get_close_matches(
+                library_name,
+                list(self.lib_to_designation),
+                n=1,
+                cutoff=cutoff,
+            )
+            if not matches:
+                return None, None
+            library_name = matches[0]
 
-        if library_name == []:
-            return None, None
-
-        else:
-            library_name = library_name[0]
+        if (
+            target.lower() in self.designation_to_lib_filename
+            and library_name
+            not in self.designation_to_lib_filename[target.lower()]
+        ):
+            return None, library_name
 
         # difflib uses Gestalt pattern matching.
-        target_designation = difflib.get_close_matches(
-            target.lower(),
-            self.lib_to_designation[library_name],
-            n=1,
-            cutoff=cutoff,
-        )
-        if target_designation == []:
-            target_designation = None
-
+        designations = self.lib_to_designation[library_name]
+        if target.lower() in designations:
+            target_designation = target.lower()
         else:
-            target_designation = target_designation[0]
+            matches = difflib.get_close_matches(
+                target.lower(), designations, n=1, cutoff=cutoff
+            )
+            target_designation = matches[0] if matches else None
 
         return target_designation, library_name
 
@@ -484,6 +497,13 @@ class StandardLibrary:
 
         """
 
+        if not isinstance(target, str):
+            raise TypeError("target must be a string.")
+        if not isinstance(ftype, str) or ftype.lower() not in ("flux", "mag"):
+            raise ValueError("ftype must be 'flux' or 'mag'.")
+        if library is not None and not isinstance(library, str):
+            raise TypeError("library must be a string or None.")
+
         self.target = target.lower()
         self.ftype = ftype.lower()
         self.cutoff = cutoff
@@ -491,34 +511,44 @@ class StandardLibrary:
         # If there is a close match from the user-provided library, use
         # that first, it will only accept the library and target if the
         # cutoff is above 0.4
-        self.library = library
+        self.library = library.replace("_", "").lower() if library else None
         if self.library is not None:
             (
                 _designation,
                 _library,
-            ) = self.lookup_closet_match_in_library(self.target, self.library)
+            ) = self.lookup_closet_match_in_library(
+                self.target, self.library, cutoff=cutoff
+            )
 
-            if _designation is not None:
-                self.designation = _designation
-                self.library = _library
-                self.logger.info(
-                    f"The requested standard star {self.target} is found in the"
-                    f" given library {self.library}."
+            if _designation is None or _library is None:
+                raise ValueError(
+                    f"Standard {target!r} is unavailable in library "
+                    f"{library!r}."
                 )
+            self.designation = _designation
+            self.library = _library
+            self.logger.info(
+                f"The requested standard star {self.target} is found in the"
+                f" given library {self.library}."
+            )
 
         # If not, search again with the first one returned from lookup.
         else:
-            libraries, success = self.lookup_standard_libraries(self.target)
+            libraries, success = self.lookup_standard_libraries(
+                self.target, cutoff=cutoff
+            )
+            if success:
+                self.designation = self.target
+            else:
+                self.designation = difflib.get_close_matches(
+                    self.target,
+                    self.designation_to_lib_filename,
+                    n=1,
+                    cutoff=cutoff,
+                )[0]
 
             if success:
                 self.target, self.library = libraries[0]
-
-                if not np.isin([library], libraries):
-                    self.logger.warning(
-                        "The requested standard star cannot be found in the"
-                        " given library, or the library is not specified."
-                        f" ASPIRED is using {self.library}."
-                    )
 
             else:
                 # When success is Flase, the libraries is a list of standards
@@ -528,10 +558,6 @@ class StandardLibrary:
                     f"The requested library does not exist, {self.library} "
                     "is used because it has the closest matching name."
                 )
-
-            self.designation, _ = self.lookup_closet_match_in_library(
-                self.target, self.library
-            )
 
         if self.library.startswith("iraf"):
             self._get_iraf_standard()
@@ -1267,7 +1293,7 @@ class FluxCalibration(StandardLibrary):
                 return np.polynomial.polynomial.polyval(x, coeff)
 
         else:
-            error_msg = "{method} is not implemented."
+            error_msg = f"{method} is not implemented."
             self.logger.critical(error_msg)
             raise NotImplementedError(error_msg)
 
@@ -1524,6 +1550,8 @@ class FluxCalibration(StandardLibrary):
 
         flux = sensitivity * count
 
+        flux_err = None
+        flux_sky = None
         if count_err is not None:
             flux_err = sensitivity * count_err
 
@@ -1616,7 +1644,9 @@ class FluxCalibration(StandardLibrary):
 
             if filename is not None:
                 filename = (
-                    os.path.splitext(filename)[0]
+                    _strip_known_extension(
+                        filename, (".jpg", ".png", ".svg", ".pdf", ".iframe")
+                    )
                     + "_"
                     + str(self.target_spec_id)
                 )
@@ -1715,12 +1745,11 @@ class FluxCalibration(StandardLibrary):
         """
 
         # Fix the names and extensions
+        filename = _strip_known_extension(
+            filename, (".fits", ".fit", ".fts", ".csv")
+        )
         if self.target_spec_id is not None:
-            filename = (
-                os.path.splitext(filename)[0] + "_" + str(self.target_spec_id)
-            )
-        else:
-            filename = os.path.splitext(filename)[0]
+            filename = filename + "_" + str(self.target_spec_id)
 
         self.spectrum_oned.save_fits(
             output=output,
@@ -1772,12 +1801,11 @@ class FluxCalibration(StandardLibrary):
         """
 
         # Fix the names and extensions
+        filename = _strip_known_extension(
+            filename, (".fits", ".fit", ".fts", ".csv")
+        )
         if self.target_spec_id is not None:
-            filename = (
-                os.path.splitext(filename)[0] + "_" + str(self.target_spec_id)
-            )
-        else:
-            filename = os.path.splitext(filename)[0]
+            filename = filename + "_" + str(self.target_spec_id)
 
         self.spectrum_oned.save_csv(
             output=output,

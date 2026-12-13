@@ -13,6 +13,11 @@ from scipy import interpolate as itp
 __all__ = ["SpectrumOneD"]
 
 
+def _strip_known_extension(filename: str, extensions: tuple[str, ...]) -> str:
+    stem, extension = os.path.splitext(filename)
+    return stem if extension.lower() in extensions else filename
+
+
 class SpectrumOneD:
     """
     Base class of a 1D spectral object to hold the information of each
@@ -106,8 +111,9 @@ class SpectrumOneD:
             )
 
         self.handler.setFormatter(formatter)
-        if self.logger.hasHandlers():
-            self.logger.handlers.clear()
+        for old_handler in self.logger.handlers[:]:
+            self.logger.removeHandler(old_handler)
+            old_handler.close()
         self.logger.addHandler(self.handler)
 
         # spectrum ID
@@ -5792,9 +5798,8 @@ class SpectrumOneD:
         )
 
         # create the director if not exist
-        if create_folder:
-            if not os.path.exists(os.path.dirname(filename)):
-                os.makedirs(os.path.dirname(filename))
+        if create_folder and os.path.dirname(filename):
+            os.makedirs(os.path.dirname(filename), exist_ok=True)
 
         # Save file to disk
         if os.path.splitext(filename)[-1].lower() in [".fits", ".fit", ".fts"]:
@@ -5897,9 +5902,8 @@ class SpectrumOneD:
         self.create_fits(output, recreate=recreate, empty_primary_hdu=False)
 
         # create the director if not exist
-        if create_folder:
-            if not os.path.exists(os.path.dirname(filename)):
-                os.makedirs(os.path.dirname(filename))
+        if create_folder and os.path.dirname(filename):
+            os.makedirs(os.path.dirname(filename), exist_ok=True)
 
         output_split = output.split("+")
 

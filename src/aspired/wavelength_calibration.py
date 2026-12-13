@@ -113,8 +113,9 @@ class WavelengthCalibration:
             )
 
         self.handler.setFormatter(formatter)
-        if self.logger.hasHandlers():
-            self.logger.handlers.clear()
+        for old_handler in self.logger.handlers[:]:
+            self.logger.removeHandler(old_handler)
+            old_handler.close()
         self.logger.addHandler(self.handler)
 
         self.verbose = verbose
@@ -1138,7 +1139,7 @@ class WavelengthCalibration:
 
         """
 
-        self.spectrum_oned.calibrator.plot_search_space(
+        return self.spectrum_oned.calibrator.plot_search_space(
             fit_coeff=fit_coeff,
             top_n_candidate=top_n_candidate,
             weighted=weighted,
