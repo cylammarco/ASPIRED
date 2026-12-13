@@ -192,6 +192,23 @@ def test_reloading_image_filelist_replaces_previous_frames(tmp_path):
     )
 
 
+def test_image_filelist_records_native_basenames_for_all_frame_types(tmp_path):
+    frame_types = ("light", "arc", "dark", "flat", "bias")
+    filelist = []
+    for frame_type in frame_types:
+        path = tmp_path / f"{frame_type}.fits"
+        fits.PrimaryHDU(np.ones((5, 5))).writeto(path)
+        filelist.append((frame_type, str(path)))
+
+    reducer = ImageReducer(verbose=False)
+    reducer.add_filelist(np.array(filelist, dtype=object))
+
+    for frame_type in frame_types:
+        assert getattr(reducer, f"{frame_type}_filename") == [
+            f"{frame_type}.fits"
+        ]
+
+
 def test_twodspec_rejects_one_dimensional_fits(tmp_path):
     path = tmp_path / "vector.fits"
     fits.PrimaryHDU(np.arange(5)).writeto(path)

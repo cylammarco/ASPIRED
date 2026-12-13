@@ -5250,7 +5250,7 @@ class OneDSpec:
 
         else:
             filename = files("aspired").joinpath(
-                f"extinction/{location.lower()}_atm_extinct.txt"
+                "extinction", f"{location.lower()}_atm_extinct.txt"
             )
             extinction_table = np.loadtxt(filename, delimiter=",")
             self.extinction_func = interp1d(

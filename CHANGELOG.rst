@@ -29,6 +29,8 @@ Version 0.6.0
     files were removed. All remaining standards load as flux or magnitude.
   * Reloading an image filelist clears previous frames and reduction state.
     Single-row array filelists work, and invalid filelist types raise an error.
+    ImageReducer records frame filenames and resolves filelist parents
+    correctly on Windows.
   * FITS readers close opened files. TwoDSpec rejects one-dimensional FITS
     arc images and bad-pixel masks with a clear error.
   * FITS and CSV exports retain periods in filename stems and handle filenames

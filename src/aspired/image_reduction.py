@@ -372,12 +372,7 @@ class ImageReducer:
 
             self.logger.debug("The filelist is: %s", self.filelist)
 
-            # Check if running on Windows
-            if os.name == "nt":
-                self.filelist_abspath = self.filelist.rsplit("\\", 1)[0]
-
-            else:
-                self.filelist_abspath = self.filelist.rsplit("/", 1)[0]
+            self.filelist_abspath = os.path.dirname(self.filelist)
 
             self.logger.debug(
                 "The absolute path of the filelist is: %s",
@@ -1739,9 +1734,9 @@ class ImageReducer:
 
             self.logger.debug(
                 "Appending light filename: %s.",
-                self.light_list[i].split("/")[-1],
+                os.path.basename(self.light_list[i]),
             )
-            self.light_filename.append(self.light_list[i].split("/")[-1])
+            self.light_filename.append(os.path.basename(self.light_list[i]))
 
             saturation_mask, saturated = create_cutoff_mask(
                 self.light_ccddata[i].data,
@@ -1781,9 +1776,9 @@ class ImageReducer:
 
                 self.logger.debug(
                     "Appending arc filename: %s.",
-                    self.arc_list[i].split("/")[-1],
+                    os.path.basename(self.arc_list[i]),
                 )
-                self.arc_filename.append(self.arc_list[i].split("/")[-1])
+                self.arc_filename.append(os.path.basename(self.arc_list[i]))
 
             # combine the arc frames
             self.arc_main, _ = self.combine_arc()
@@ -1808,9 +1803,9 @@ class ImageReducer:
 
                 self.logger.debug(
                     "Appending dark filename: %s.",
-                    self.dark_list[i].split("/")[-1],
+                    os.path.basename(self.dark_list[i]),
                 )
-                self.dark_filename.append(self.dark_list[i].split("/")[-1])
+                self.dark_filename.append(os.path.basename(self.dark_list[i]))
 
             # combine the arc frames
             self.dark_main, self.dark_stack_weighted = self.combine_dark()
@@ -1835,9 +1830,9 @@ class ImageReducer:
 
                 self.logger.debug(
                     "Appending flat filename: %s.",
-                    self.flat_list[i].split("/")[-1],
+                    os.path.basename(self.flat_list[i]),
                 )
-                self.flat_filename.append(self.flat_list[i].split("/")[-1])
+                self.flat_filename.append(os.path.basename(self.flat_list[i]))
 
             # combine the arc frames
             self.flat_main, self.flat_stack_weighted = self.combine_flat()
@@ -1858,9 +1853,9 @@ class ImageReducer:
 
                 self.logger.debug(
                     "Appending flat filename: %s.",
-                    self.bias_list[i].split("/")[-1],
+                    os.path.basename(self.bias_list[i]),
                 )
-                self.bias_filename.append(self.bias_list[i].split("/")[-1])
+                self.bias_filename.append(os.path.basename(self.bias_list[i]))
 
             # combine the arc frames
             self.bias_main = self.combine_bias()

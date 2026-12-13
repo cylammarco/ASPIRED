@@ -20,7 +20,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 
 def get_package_metadata():
-    metadata_file = Path(__file__).parents[2] / "src/aspired/__init__.py"
+    metadata_file = (
+        Path(__file__).parents[2] / "src" / "aspired" / "__init__.py"
+    )
     metadata_tree = ast.parse(metadata_file.read_text(encoding="utf-8"))
     metadata = {}
 
