@@ -17,5 +17,5 @@ scipy>=1.7
 setuptools>=47.1
 spectresc>=1.0.1
 specutils>=1.8
-statsmodels>=0.13
+statsmodels>=0.15.0
 wheel>=0.38.4
