@@ -94,6 +94,11 @@ Version 0.6.0
     in ``pyproject.toml`` to build the ``aspired._extraction`` C extension,
     along with unit and C-vs-Python parity tests in
     ``test/test_extraction_unit.py``.
+  * Added reusable ``cibuildwheel`` GitHub Actions workflow
+    (``.github/workflows/build-wheels.yml``) and ``[tool.cibuildwheel]``
+    configuration to build and verify prebuilt wheels (Linux x86_64/aarch64,
+    macOS x86_64/arm64, Windows AMD64) and sdist for TestPyPI and PyPI
+    publishing.
 
 
 Version 0.5.1

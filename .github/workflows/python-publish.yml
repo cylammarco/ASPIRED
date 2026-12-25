@@ -1,34 +1,38 @@
 name: Upload Python Package
 
 on:
+  workflow_dispatch:
   release:
     types: [published]
 
 jobs:
+  wheels:
+    uses: ./.github/workflows/build-wheels.yml
+
   upload_pypi:
+    needs: [wheels]
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
     permissions:
       id-token: write
-    # or, alternatively, upload to PyPI on every tag starting with 'v' (remove on: release above to use this)
-    # if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     steps:
-      - uses: actions/checkout@v5
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
-          python-version: '3.x'
+          python-version: "3.12"
 
-      - name: build wheel
-        run: |
-          python -m pip install --upgrade pip
-          pip install build twine
-          python -m build
-
-      - uses: actions/download-artifact@v4
+      - name: Download wheels and sdist
+        uses: actions/download-artifact@v4
         with:
-          # unpacks all CIBW artifacts into dist/
+          # unpacks all CIBW wheel and sdist artifacts into dist/
+          pattern: cibw-*
           path: dist
           merge-multiple: true
+
+      - name: Check distributions with twine
+        run: |
+          python -m pip install --upgrade pip twine
+          twine check dist/*
 
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
