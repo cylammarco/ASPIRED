@@ -2097,7 +2097,11 @@ class TwoDSpec:
 
         # linear scaling limits
         if rescale:
-            scaling_range = np.arange(scaling_min, scaling_max, scaling_step)
+            scaling_range = np.arange(
+                scaling_min, scaling_max + 0.5 * scaling_step, scaling_step
+            )
+            if not np.any(np.isclose(scaling_range, 1.0)):
+                scaling_range = np.sort(np.append(scaling_range, 1.0))
 
         else:
             scaling_range = np.ones(1)
@@ -2159,8 +2163,14 @@ class TwoDSpec:
                     nresample - 1 - shift_tol_len : nresample + shift_tol_len
                 ]
 
-                # Maximum corr position is the shift
-                corr_val[j] = np.nanmax(corr)
+                # Maximum corr position is the shift; normalise by template
+                # norm so larger scales are not favoured by higher L2 energy
+                ref_norm = np.linalg.norm(lines_ref_j)
+                corr_val[j] = (
+                    np.nanmax(corr) / ref_norm
+                    if ref_norm > 0
+                    else np.nanmax(corr)
+                )
                 corr_idx[j] = np.nanargmax(corr) - shift_tol_len
 
             # Maximum corr_val position is the scaling

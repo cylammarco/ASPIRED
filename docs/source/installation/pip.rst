@@ -25,4 +25,8 @@ or the development branch with
 
 `pip install git+https://github.com/cylammarco/ASPIRED.git@dev-0.6.X`.
 
+Installing from source compiles the ``aspired._extraction`` C99 extension and
+requires a C compiler (such as GCC, Clang, or MSVC); ``pip`` installs the
+NumPy build headers automatically via ``pyproject.toml``.
+
 See more at the `GitHub <https://github.com/cylammarco/ASPIRED>`_ page.
