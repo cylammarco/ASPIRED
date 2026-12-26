@@ -22,8 +22,9 @@ Version 0.6.0
     All plotting code now lives in ``aspired.plotting``.
   * Spectral extraction (``tophat_extraction``,
     ``optimal_extraction_horne86``, and ``optimal_extraction_marsh89``) is now
-    accelerated by a portable C99 extension (``aspired._extraction``) with an
-    automatic pure-Python fallback, delivering ~70--300x speedups across
+    accelerated by a portable C99 extension (``aspired._extraction``) as a
+    required extension (with no pure-Python fallback; source installation fails
+    if C compilation fails), delivering ~70--300x speedups across
     tophat, Horne86, and Marsh89 modes (using sparse ``Q``-matrix storage,
     spatial-collapse Hankel assembly of the normal equations, and banded
     Cholesky solving with a symmetric Jacobi pseudoinverse fallback).
@@ -92,8 +93,7 @@ Version 0.6.0
     runner images.
   * Added ``setup.py`` and ``numpy>=1.26`` to ``[build-system]`` requirements
     in ``pyproject.toml`` to build the ``aspired._extraction`` C extension,
-    along with unit and C-vs-Python parity tests in
-    ``test/test_extraction_unit.py``.
+    along with unit tests in ``test/test_extraction_unit.py``.
   * Added reusable ``cibuildwheel`` GitHub Actions workflow
     (``.github/workflows/build-wheels.yml``) and ``[tool.cibuildwheel]``
     configuration to build and verify prebuilt wheels (Linux x86_64/aarch64,

@@ -75,7 +75,7 @@ omit = ["*/__init__.py"]
 build = ["cp310-*", "cp311-*", "cp312-*", "cp313-*", "cp314-*"]
 skip = ["*-win32", "*-manylinux_i686", "*-musllinux*"]
 test-requires = ["pytest"]
-test-command = "python -c \"import aspired.extraction as ex; assert ex.HAS_C_EXTENSION\" && pytest {project}/test/test_extraction_unit.py"
+test-command = "python -c \"import aspired._extraction\" && pytest {project}/test/test_extraction_unit.py"
 test-skip = ["cp313-win*", "cp314-win*"]
 
 [tool.cibuildwheel.environment]

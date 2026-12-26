@@ -3,11 +3,8 @@ import warnings
 
 import numpy as np
 import pytest
+from aspired import _extraction, extraction, spectral_reduction
 from aspired.extraction import (
-    HAS_C_EXTENSION,
-    _optimal_extraction_horne86_py,
-    _optimal_extraction_marsh89_py,
-    _tophat_extraction_py,
     optimal_extraction_horne86,
     optimal_extraction_marsh89,
     tophat_extraction,
@@ -18,6 +15,14 @@ def _make_gaussian_profile(n, center, sigma=1.2):
     x = np.arange(n, dtype=np.float64)
     p = np.exp(-0.5 * ((x - center) / sigma) ** 2)
     return p / p.sum()
+
+
+def test_c_extension_required_without_fallback():
+    assert extraction._extraction is _extraction
+    assert not hasattr(extraction, "HAS_C_EXTENSION")
+    assert hasattr(_extraction, "tophat_extraction")
+    assert hasattr(_extraction, "optimal_extraction_horne86")
+    assert hasattr(_extraction, "optimal_extraction_marsh89")
 
 
 class TestTophatExtraction:
@@ -125,6 +130,142 @@ class TestTophatExtraction:
         assert np.isclose(sig, 40.0)
         assert np.isclose(noise, np.sqrt(40.0))
 
+    def test_edge_cases_and_validation(self):
+        # Empty slices + clamped nA/nB + non-positive gain + non-finite var_sky
+        sig, noise, opt = tophat_extraction(
+            np.array([]), np.array([]), np.nan, 0.5, 0.0, 0, 0, 0, 0
+        )
+        assert sig == 0.0 and noise == 0.0 and opt is False
+
+        # All-masked / all-NaN slices -> nA/nB clamped to 1
+        sig, noise, _ = tophat_extraction(
+            np.array([np.nan, np.nan]),
+            np.array([5.0, 5.0]),
+            1.0,
+            0.25,
+            1.0,
+            1,
+            1,
+            1,
+            1,
+            sky_source_bad_mask=np.array([True, True]),
+        )
+        assert sig == 0.0 and np.isclose(noise, np.sqrt(2.0))
+
+        # Two-pixel slice (no interior pixels) and 4-pixel slice with all
+        # interior pixels masked
+        sig2, _, _ = tophat_extraction(
+            np.array([10.0, 20.0]),
+            np.array([2.0, 2.0]),
+            0.0,
+            0.3,
+            1.0,
+            1,
+            1,
+            1,
+            1,
+        )
+        assert np.isclose(sig2, (0.7 * 10.0 + 0.3 * 20.0) - 2.0)
+
+        sig4, _, _ = tophat_extraction(
+            np.array([10.0, 99.0, 99.0, 20.0]),
+            np.zeros(4),
+            0.0,
+            0.3,
+            1.0,
+            2,
+            2,
+            2,
+            2,
+            source_bad_mask=np.array([False, True, True, False]),
+        )
+        assert np.isclose(sig4, 0.7 * 10.0 + 0.3 * 20.0)
+
+        # Single-pixel masked slice
+        sig1m, _, _ = tophat_extraction(
+            np.array([42.0]),
+            np.array([2.0]),
+            0.0,
+            0.5,
+            1.0,
+            1,
+            1,
+            1,
+            1,
+            source_bad_mask=np.array([True]),
+        )
+        assert np.isclose(sig1m, -2.0)
+
+        # Mask length mismatch raises ValueError
+        with pytest.raises(ValueError):
+            tophat_extraction(
+                np.ones(5),
+                np.ones(5),
+                1.0,
+                0.5,
+                1.0,
+                2,
+                2,
+                2,
+                2,
+                source_bad_mask=np.zeros(3, dtype=bool),
+            )
+        with pytest.raises(ValueError):
+            tophat_extraction(
+                np.ones(5),
+                np.ones(5),
+                1.0,
+                0.5,
+                1.0,
+                2,
+                2,
+                2,
+                2,
+                sky_source_bad_mask=np.zeros(3, dtype=bool),
+            )
+
+    def test_dtypes_and_strided_slices(self):
+        rng = np.random.default_rng(101)
+        for dtype in (np.float64, np.float32, np.int32):
+            src = (rng.uniform(10.0, 200.0, size=15)).astype(dtype)
+            sky = (rng.uniform(2.0, 10.0, size=15)).astype(dtype)
+            src_mask = rng.random(15) < 0.2
+            sky_mask = rng.random(15) < 0.2
+
+            for sm, km in (
+                (None, None),
+                (src_mask, None),
+                (None, sky_mask),
+                (src_mask, sky_mask),
+            ):
+                sm_s = sm[::2] if sm is not None else None
+                km_s = km[::2] if km is not None else None
+                res_strided = tophat_extraction(
+                    src[::2], sky[::2], 4.5, 0.37, 2.1, 4, 5, 3, 4, sm_s, km_s
+                )
+                src_c = np.ascontiguousarray(src[::2], dtype=np.float64)
+                sky_c = np.ascontiguousarray(sky[::2], dtype=np.float64)
+                sm_c = (
+                    np.ascontiguousarray(sm_s, dtype=bool)
+                    if sm_s is not None
+                    else None
+                )
+                km_c = (
+                    np.ascontiguousarray(km_s, dtype=bool)
+                    if km_s is not None
+                    else None
+                )
+                res_contig = tophat_extraction(
+                    src_c, sky_c, 4.5, 0.37, 2.1, 4, 5, 3, 4, sm_c, km_c
+                )
+                assert np.isclose(
+                    res_strided[0], res_contig[0], rtol=1e-12, atol=1e-12
+                )
+                assert np.isclose(
+                    res_strided[1], res_contig[1], rtol=1e-12, atol=1e-12
+                )
+                assert res_strided[2] is False
+
 
 class TestHorne86Extraction:
     def test_rejects_single_and_multiple_cosmic_rays(self):
@@ -213,6 +354,17 @@ class TestHorne86Extraction:
             )
         assert sz == 0.0 and nz == 0.0 and optz is True
 
+        # Zero variance on nonzero f with readnoise=0 -> suboptimal cleanly
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            s_zv, n_zv, opt_zv, _, _ = optimal_extraction_horne86(
+                np.array([10.0, -10.0, 0.0]),
+                np.zeros(3),
+                np.array([0.2, 0.5, 0.3]),
+                readnoise=0.0,
+            )
+        assert s_zv == 0.0 and n_zv == 0.0 and opt_zv is False
+
         # All-masked slice returns suboptimal cleanly
         with warnings.catch_warnings():
             warnings.simplefilter("error", RuntimeWarning)
@@ -220,6 +372,132 @@ class TestHorne86Extraction:
                 src, sky, P, bad_mask=[True] * 5, readnoise=1.0
             )
         assert sm == 0.0 and nm == 0.0 and optm is False
+
+        # Empty slice with profile=None
+        se, ne, opte, pe, ve = optimal_extraction_horne86(
+            np.array([]), np.array([]), profile=None
+        )
+        assert se == 0.0 and ne == 0.0 and opte is False
+        assert pe.size == 0 and ve.size == 0
+
+        # Zero profile -> denom == 0 -> suboptimal
+        sd, nd, optd, _, _ = optimal_extraction_horne86(
+            src, sky, np.zeros(5), readnoise=1.0
+        )
+        assert sd == 0.0 and nd == 0.0 and optd is False
+
+        # f0 == 0 with asymmetric profile -> f_diff == inf -> still converges
+        sf0, _, optf0, _, _ = optimal_extraction_horne86(
+            np.array([10.0, -10.0, 0.0]),
+            np.zeros(3),
+            np.array([0.7, 0.2, 0.1]),
+            readnoise=1.0,
+        )
+        assert optf0 is True and np.isfinite(sf0)
+
+        # v0 == 0 (readnoise=0, src=0, nonzero sky) -> v_diff == inf ->
+        # converges
+        sv0, _, optv0, _, _ = optimal_extraction_horne86(
+            np.zeros(3),
+            np.full(3, -10.0),
+            np.array([0.2, 0.6, 0.2]),
+            readnoise=0.0,
+        )
+        assert optv0 is True and np.isfinite(sv0)
+
+        # max_iter=1 before convergence -> is_optimal=False
+        _, _, opt_mi1, _, _ = optimal_extraction_horne86(
+            np.array([10.0, 50.0, 200.0, 50.0, 10.0]),
+            sky,
+            _make_gaussian_profile(5, 2.0, sigma=0.8),
+            tol=1e-12,
+            max_iter=1,
+            readnoise=1.0,
+        )
+        assert opt_mi1 is False
+
+        # max_iter=2 already within large tol -> is_optimal=True
+        _, _, opt_mi2, _, _ = optimal_extraction_horne86(
+            src, sky, P, tol=10.0, max_iter=2, readnoise=1.0
+        )
+        assert opt_mi2 is True
+
+    def test_validation_errors(self):
+        with pytest.raises(ValueError):
+            optimal_extraction_horne86(np.ones(5), np.ones(4), np.ones(5))
+        with pytest.raises(ValueError):
+            optimal_extraction_horne86(np.ones(5), np.ones(5), np.ones(4))
+        with pytest.raises(ValueError):
+            optimal_extraction_horne86(
+                np.ones(5), np.ones(5), np.ones(5), forced=True, variances=None
+            )
+        with pytest.raises(ValueError):
+            optimal_extraction_horne86(
+                np.ones(5),
+                np.ones(5),
+                np.ones(5),
+                forced=True,
+                variances=np.ones(4),
+            )
+        with pytest.raises(ValueError):
+            optimal_extraction_horne86(
+                np.ones(5), np.ones(5), np.ones(5), gain=-1.0
+            )
+        with pytest.raises(ValueError):
+            optimal_extraction_horne86(
+                np.ones(5),
+                np.ones(5),
+                np.ones(5),
+                bad_mask=np.zeros(4, dtype=bool),
+            )
+
+    def test_large_slice_and_forced_extraction(self):
+        rng = np.random.default_rng(202)
+        for n in (11, 300):  # tests stack buffer (<=256) and heap path (>256)
+            P = _make_gaussian_profile(n, n / 2.0, sigma=max(1.5, n / 20.0))
+            sky = np.full(n, 8.0)
+            src = (
+                3000.0 * P
+                + sky
+                + rng.normal(0.0, np.sqrt(3000.0 * P + sky + 4.0))
+            )
+            src[n // 2 - 1] += 50000.0
+            src[n // 2 + 2] += 30000.0
+            bad = np.zeros(n, dtype=bool)
+            bad[0] = True
+            src[1] = np.nan
+
+            sig, noise, is_opt, prof_out, var_out = optimal_extraction_horne86(
+                src,
+                sky,
+                P,
+                tol=1e-6,
+                max_iter=50,
+                gain=1.5,
+                readnoise=2.0,
+                cosmicray_sigma=5.0,
+                bad_mask=bad,
+            )
+            assert is_opt is True
+            assert np.isclose(sig, 3000.0, rtol=0.10)
+            assert np.isfinite(noise) and noise > 0.0
+            assert prof_out.shape == (n,) and np.all(np.isfinite(prof_out))
+            assert var_out.shape == (n,) and np.all(np.isfinite(var_out))
+
+            # Forced extraction matches exact inverse-variance weighted formula
+            var_in = np.full(n, 25.0)
+            f_sig, f_noise, f_opt, _, _ = optimal_extraction_horne86(
+                src, sky, P, forced=True, variances=var_in, bad_mask=bad
+            )
+            valid = (~bad) & np.isfinite(src) & np.isfinite(sky)
+            inv_v = 1.0 / var_in[valid]
+            denom = np.sum((P[valid] ** 2) * inv_v)
+            exp_sig = np.sum(P[valid] * (src[valid] - sky[valid]) * inv_v)
+            exp_sig /= denom
+            exp_noise = np.sqrt(np.sum(P[valid]) / denom)
+            assert f_opt is True
+            assert np.isclose(f_sig, exp_sig, rtol=1e-12, atol=1e-12)
+            assert np.isclose(f_noise, exp_noise, rtol=1e-12, atol=1e-12)
 
 
 class TestMarsh89Extraction:
@@ -296,9 +574,11 @@ class TestMarsh89Extraction:
         frame, residual, variance, trace, flux = self._make_synthetic_frame(
             n_spatial=41, n_spec=60, trace_center=20.0, tilt=0.0
         )
-        # Inject strong cosmic ray right near trace peak and a NaN elsewhere
+        # Inject strong cosmic rays in 2 columns (with nreject=1 to exercise
+        # nreject cutoff sorting) plus a NaN pixel elsewhere
         frame_cr = frame.copy()
         frame_cr[20, 30] += 80000.0
+        frame_cr[21, 15] += 50000.0
         frame_cr[2, 5] = np.nan
         var_cr = np.abs(np.nan_to_num(frame_cr, nan=10.0)) + 1.0
 
@@ -320,8 +600,8 @@ class TestMarsh89Extraction:
             )
 
         assert is_opt.all()
-        # Column 30 must have its 80,000-count cosmic ray rejected!
         assert np.isclose(spec[30], flux, rtol=0.05)
+        assert np.isclose(spec[15], flux, rtol=0.05)
         assert np.isfinite(err).all()
 
     def test_qmodes_agree_and_polyspacing_coverage(self):
@@ -435,97 +715,135 @@ class TestMarsh89Extraction:
         mid = sym_prof[20]
         np.testing.assert_allclose(mid, mid[::-1], atol=1e-10)
 
+    def test_edge_cases_and_validation(self):
+        frame, residual, variance, trace, flux = self._make_synthetic_frame(
+            n_spatial=25, n_spec=20, trace_center=12.0, tilt=0.0
+        )
 
-@pytest.mark.skipif(not HAS_C_EXTENSION, reason="C extension not built")
-class TestCExtensionParity:
-    def test_tophat_c_vs_python_parity(self):
-        rng = np.random.default_rng(101)
-        for dtype in (np.float64, np.float32, np.int32):
-            src = (rng.uniform(10.0, 200.0, size=15)).astype(dtype)
-            sky = (rng.uniform(2.0, 10.0, size=15)).astype(dtype)
-            src_mask = rng.random(15) < 0.2
-            sky_mask = rng.random(15) < 0.2
-
-            for sm, km in (
-                (None, None),
-                (src_mask, None),
-                (None, sky_mask),
-                (src_mask, sky_mask),
-            ):
-                # Test non-contiguous slices too
-                sm_s = sm[::2] if sm is not None else None
-                km_s = km[::2] if km is not None else None
-                res_py = _tophat_extraction_py(
-                    src[::2], sky[::2], 4.5, 0.37, 2.1, 4, 5, 3, 4, sm_s, km_s
-                )
-                res_c = tophat_extraction(
-                    src[::2], sky[::2], 4.5, 0.37, 2.1, 4, 5, 3, 4, sm_s, km_s
-                )
-                assert np.isclose(res_c[0], res_py[0], rtol=1e-12, atol=1e-12)
-                assert np.isclose(res_c[1], res_py[1], rtol=1e-12, atol=1e-12)
-                assert res_c[2] is res_py[2]
-
-    def test_horne86_c_vs_python_parity_including_cr_and_large_slice(self):
-        rng = np.random.default_rng(202)
-        for n in (11, 300):  # tests both stack buffer and heap fallback (>256)
-            P = _make_gaussian_profile(n, n / 2.0, sigma=max(1.5, n / 20.0))
-            sky = np.full(n, 8.0)
-            src = (
-                3000.0 * P
-                + sky
-                + rng.normal(0.0, np.sqrt(3000.0 * P + sky + 4.0))
+        # Validation errors
+        with pytest.raises(ValueError):
+            optimal_extraction_marsh89(
+                frame, residual, variance, trace, polyspacing=0.0
             )
-            src[n // 2 - 1] += 50000.0
-            src[n // 2 + 2] += 30000.0
-            bad = np.zeros(n, dtype=bool)
-            bad[0] = True
-            src[1] = np.nan
-
-            res_py = _optimal_extraction_horne86_py(
-                src,
-                sky,
-                P,
-                tol=1e-6,
-                max_iter=50,
-                gain=1.5,
-                readnoise=2.0,
-                cosmicray_sigma=5.0,
-                bad_mask=bad,
+        with pytest.raises(ValueError):
+            optimal_extraction_marsh89(
+                frame, residual, variance, trace, npoly=0
             )
-            res_c = optimal_extraction_horne86(
-                src,
-                sky,
-                P,
-                tol=1e-6,
-                max_iter=50,
-                gain=1.5,
-                readnoise=2.0,
-                cosmicray_sigma=5.0,
-                bad_mask=bad,
-            )
-            assert np.isclose(res_c[0], res_py[0], rtol=1e-11, atol=1e-11)
-            assert np.isclose(res_c[1], res_py[1], rtol=1e-11, atol=1e-11)
-            assert res_c[2] is res_py[2]
-            np.testing.assert_allclose(
-                res_c[3], res_py[3], rtol=1e-12, atol=1e-12
-            )
-            np.testing.assert_allclose(
-                res_c[4], res_py[4], rtol=1e-11, atol=1e-11
+        with pytest.raises(ValueError):
+            optimal_extraction_marsh89(
+                frame, residual, variance, trace, pord=-1
             )
 
-            # Forced extraction parity
-            var_in = np.full(n, 25.0)
-            f_py = _optimal_extraction_horne86_py(
-                src, sky, P, forced=True, variances=var_in, bad_mask=bad
-            )
-            f_c = optimal_extraction_horne86(
-                src, sky, P, forced=True, variances=var_in, bad_mask=bad
-            )
-            assert np.isclose(f_c[0], f_py[0], rtol=1e-12, atol=1e-12)
-            assert np.isclose(f_c[1], f_py[1], rtol=1e-12, atol=1e-12)
-            assert f_c[2] is f_py[2]
+        # Explicit spectrum (with NaN) + invalid apwidth fallback to (7, 7)
+        spec_in = np.full(20, flux)
+        spec_in[0] = np.nan
+        s_exp, _, opt_exp, _, _ = optimal_extraction_marsh89(
+            frame,
+            residual,
+            variance,
+            trace,
+            spectrum=spec_in,
+            readnoise=1.0,
+            apwidth="invalid",
+            npoly=9,
+            pord=1,
+            qmode="fast-linear",
+        )
+        assert opt_exp.all()
+        assert np.isfinite(s_exp).all()
 
-    def test_marsh89_c_vs_python_parity_all_modes_and_rank_deficient(self):
+        # Trace completely outside frame -> empty q_mask early return
+        s_out, e_out, opt_out, _, _ = optimal_extraction_marsh89(
+            frame,
+            residual,
+            variance,
+            np.full(20, 500.0),
+            readnoise=1.0,
+            npoly=5,
+            pord=1,
+            qmode="fast-nearest",
+        )
+        assert not opt_out.any()
+        assert np.all(s_out == 0.0) and np.all(e_out == 9e9)
+
+        # Mixed edge columns: NaN trace, out-of-frame trace (lo >= hi),
+        # all-masked column (not any(valid)), and 3x3 bad-pixel patch (rad > 1)
+        tr_edge = trace.copy()
+        tr_edge[0] = np.nan
+        tr_edge[1] = -50.0
+        good = np.ones_like(frame, dtype=bool)
+        good[:, 2] = False
+        good[11:14, 9:12] = False  # 3x3 patch forces rad > 1 interpolation
+        s_e, _, opt_e, _, _ = optimal_extraction_marsh89(
+            frame,
+            residual,
+            variance,
+            tr_edge,
+            readnoise=1.0,
+            apwidth=4,
+            goodpixelmask=good,
+            npoly=9,
+            pord=1,
+            qmode="fast-linear",
+        )
+        assert opt_e[0] is np.bool_(False)
+        assert opt_e[1] is np.bool_(False)
+        assert opt_e[2] is np.bool_(False)
+        assert opt_e[10] is np.bool_(True)
+
+        # Zero-signal frame -> zero C matrix / denom == 0 -> suboptimal cleanly
+        z_frame = np.zeros((15, 10))
+        z_var = np.ones((15, 10))
+        z_trace = np.full(10, 7.0)
+        s_z, e_z, opt_z, _, _ = optimal_extraction_marsh89(
+            z_frame,
+            z_frame,
+            z_var,
+            z_trace,
+            readnoise=1.0,
+            apwidth=3,
+            npoly=5,
+            pord=1,
+            qmode="fast-linear",
+        )
+        assert not opt_z.any()
+        assert np.all(s_z == 0.0) and np.all(e_z == 9e9)
+
+        # All-bad goodpixelmask with spectrum=None -> n_good == 0 -> suboptimal
+        s_ab, e_ab, opt_ab, _, _ = optimal_extraction_marsh89(
+            frame,
+            residual,
+            variance,
+            trace,
+            readnoise=1.0,
+            apwidth=3,
+            goodpixelmask=np.zeros_like(frame, dtype=bool),
+            npoly=5,
+            pord=1,
+            qmode="slow-linear",
+        )
+        assert not opt_ab.any()
+        assert np.all(s_ab == 0.0) and np.all(e_ab == 9e9)
+
+        # NaN trace across slow-linear and slow-nearest too
+        tr_nan_only = trace.copy()
+        tr_nan_only[0] = np.nan
+        for qm in ("slow-linear", "slow-nearest"):
+            _, _, opt_qm, _, _ = optimal_extraction_marsh89(
+                frame,
+                residual,
+                variance,
+                tr_nan_only,
+                readnoise=1.0,
+                apwidth=3,
+                npoly=5,
+                pord=1,
+                qmode=qm,
+            )
+            assert opt_qm[0] is np.bool_(False)
+            assert opt_qm[10] is np.bool_(True)
+
+    def test_all_qmodes_with_cr_nan_and_rank_deficient_jacobi(self):
         rng = np.random.default_rng(303)
         n_sp, n_x = 35, 45
         y = np.arange(n_sp, dtype=np.float64)[:, None]
@@ -536,18 +854,19 @@ class TestCExtensionParity:
         residual = np.full((n_sp, n_x), 12.0)
         clean = 2500.0 * prof + residual
         frame = clean + rng.normal(0.0, np.sqrt(clean + 2.0))
-        # Add a bad pixel inside the aperture + a cosmic ray to test interp & CR
+        # Add a bad pixel inside the aperture + a cosmic ray
         frame[17, 10] = np.nan
         frame[18, 25] += 40000.0
         variance = np.abs(np.nan_to_num(frame, nan=10.0)) + 2.0
 
+        results = {}
         for qmode in (
             "fast-linear",
             "slow-linear",
             "fast-nearest",
             "slow-nearest",
         ):
-            r_py = _optimal_extraction_marsh89_py(
+            res = optimal_extraction_marsh89(
                 frame,
                 residual,
                 variance,
@@ -564,34 +883,31 @@ class TestCExtensionParity:
                 2,
                 20,
             )
-            r_c = optimal_extraction_marsh89(
-                frame,
-                residual,
-                variance,
-                trace,
-                None,
-                1.5,
-                (5, 6),
-                None,
-                13,
-                0.75,
-                3,
-                5.0,
-                qmode,
-                2,
-                20,
-            )
-            np.testing.assert_allclose(r_c[0], r_py[0], rtol=1e-10, atol=1e-10)
-            np.testing.assert_allclose(r_c[1], r_py[1], rtol=1e-10, atol=1e-10)
-            np.testing.assert_array_equal(r_c[2], r_py[2])
-            np.testing.assert_allclose(r_c[3], r_py[3], rtol=1e-10, atol=1e-10)
-            np.testing.assert_allclose(r_c[4], r_py[4], rtol=1e-10, atol=1e-10)
+            results[qmode] = res
+            assert res[2].all()
+            assert np.isclose(np.median(res[0]), 2500.0, rtol=0.03)
+            assert np.isfinite(res[1]).all()
+            assert np.isfinite(res[3]).all()
+            assert np.isfinite(res[4]).all()
+
+        np.testing.assert_allclose(
+            results["fast-linear"][0],
+            results["slow-linear"][0],
+            rtol=1e-10,
+            atol=1e-10,
+        )
+        np.testing.assert_allclose(
+            results["fast-nearest"][0],
+            results["slow-nearest"][0],
+            rtol=1e-10,
+            atol=1e-10,
+        )
 
         # Rank-deficient case: pord=6 with only 3 valid spectral columns ->
-        # forces Jacobi symmetric pseudoinverse fallback in C!
+        # exercises the cyclic Jacobi symmetric pseudoinverse solver in C.
         good = np.zeros((n_sp, n_x), dtype=bool)
         good[:, [5, 22, 40]] = True
-        r_py_rd = _optimal_extraction_marsh89_py(
+        r_rd = optimal_extraction_marsh89(
             clean,
             residual,
             np.abs(clean) + 1.0,
@@ -608,61 +924,30 @@ class TestCExtensionParity:
             10,
             5,
         )
-        r_c_rd = optimal_extraction_marsh89(
-            clean,
-            residual,
-            np.abs(clean) + 1.0,
-            trace,
-            None,
-            1.0,
-            (5, 5),
-            good,
-            9,
-            1.0,
-            6,
-            5.0,
-            "fast-linear",
-            10,
-            5,
-        )
-        assert np.isfinite(r_c_rd[0]).all()
-        assert np.isfinite(r_c_rd[3]).all()
+        assert np.isfinite(r_rd[0]).all()
+        assert np.isfinite(r_rd[3]).all()
+        assert r_rd[2][[5, 22, 40]].all()
         np.testing.assert_allclose(
-            r_c_rd[0][[5, 22, 40]],
-            r_py_rd[0][[5, 22, 40]],
-            rtol=1e-4,
-            atol=1e-4,
+            r_rd[0][[5, 22, 40]],
+            np.full(3, 2500.0),
+            rtol=1e-2,
+            atol=1e-2,
         )
 
-    def test_validation_errors_match(self):
-        with pytest.raises(ValueError):
-            tophat_extraction(
-                np.ones(5),
-                np.ones(5),
-                1.0,
-                0.5,
-                1.0,
-                2,
-                2,
-                2,
-                2,
-                source_bad_mask=np.zeros(3, dtype=bool),
-            )
-        with pytest.raises(ValueError):
-            optimal_extraction_horne86(np.ones(5), np.ones(4), np.ones(5))
-        with pytest.raises(ValueError):
-            optimal_extraction_horne86(
-                np.ones(5), np.ones(5), np.ones(5), forced=True, variances=None
-            )
-        with pytest.raises(ValueError):
-            optimal_extraction_horne86(
-                np.ones(5), np.ones(5), np.ones(5), gain=-1.0
-            )
-        with pytest.raises(ValueError):
-            optimal_extraction_marsh89(
-                np.ones((10, 10)),
-                np.zeros((10, 10)),
-                np.ones((10, 10)),
-                np.full(10, 5.0),
-                polyspacing=0.0,
-            )
+
+def test_ap_trace_rescale_includes_unity_scale():
+    y = np.arange(50, dtype=np.float64)[:, None]
+    prof = np.exp(-0.5 * ((y - 25.0) / 1.5) ** 2)
+    img = np.broadcast_to(5000.0 * prof + 5.0, (50, 200)).copy()
+    twod = spectral_reduction.TwoDSpec(
+        img, log_file_name=None, log_level="CRITICAL", readnoise=0.1, gain=1.0
+    )
+    # scaling_range includes 1.0 -> exercises both branches of 1.0 guard
+    twod.ap_trace(
+        rescale=True,
+        scaling_min=0.999,
+        scaling_max=1.001,
+        scaling_step=0.001,
+        fit_deg=0,
+    )
+    assert np.isclose(np.mean(twod.spectrum_list[0].trace), 25.0, atol=0.1)
