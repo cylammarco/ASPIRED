@@ -20,6 +20,14 @@ Version 0.6.0
     The library is chosen globally with ``aspired.set_plot_library()`` or per
     call with ``plot_library``; ``return_figure`` returns the figure object.
     All plotting code now lives in ``aspired.plotting``.
+  * Spectral extraction (``tophat_extraction``,
+    ``optimal_extraction_horne86``, and ``optimal_extraction_marsh89``) is now
+    accelerated by a portable C99 extension (``aspired._extraction``) as a
+    required extension (with no pure-Python fallback; source installation fails
+    if C compilation fails), delivering ~70--300x speedups across
+    tophat, Horne86, and Marsh89 modes (using sparse ``Q``-matrix storage,
+    spatial-collapse Hankel assembly of the normal equations, and banded
+    Cholesky solving with a symmetric Jacobi pseudoinverse fallback).
 
 * Bug fixes:
 
@@ -40,6 +48,34 @@ Version 0.6.0
   * Flux calibration handles missing optional count uncertainties. Plotly's
     scale menu starts on the current scale and preserves the figure title.
     Replaced logger file handlers are closed.
+  * Fixed ``tophat_extraction`` masking and boundary weighting: checked
+    ``sky_source_bad_mask`` instead of ``source_bad_mask``, coerced
+    non-boolean masks, preserved sub-pixel edge weights when boundary pixels
+    are masked or ``NaN``, avoided zeroing single-pixel slices, and deducted
+    masked bad pixels from ``nA`` and ``nB``.
+  * Fixed ``optimal_extraction_horne86`` cosmic-ray rejection and numerical
+    edge cases: corrected the inverted cosmic-ray rejection ratio and stopped
+    resetting ``mask_cr`` on each iteration so single and multiple cosmic rays
+    are persistently rejected; fixed Step 4b initial variance (``sum(var)``),
+    masked non-finite pixels consistently to eliminate ``NaN`` flux bias,
+    accepted list ``bad_mask`` inputs and ``profile=None``, and guarded
+    zero-division and convergence edge cases (``denom == 0``, ``f0 == 0``,
+    ``var_f <= 0``, ``tol >= 1``, ``max_iter <= 0``).
+  * Fixed ``optimal_extraction_marsh89`` extraction, profile fitting, and
+    outlier rejection: accepted tuple ``apwidth`` values from
+    ``TwoDSpec.ap_extract``, avoided mutating caller ``variance`` and
+    ``residual_frame`` arrays, supported ``spectrum=None`` via initial boxcar
+    estimation, restored symmetric ``poly_centers`` around the trace, capped
+    nearest-neighbor ``Q`` overlap at ``1.0`` for ``polyspacing > 1``, fixed
+    the linear ``C``-matrix overlap bound, replaced overflowing ``det(C)``
+    checks with active-diagonal condition-aware solving, enforced per-column
+    single-outlier rejection (Marsh 1989 Section 2.2) with ``NaN``-safe
+    masking and a ``max_iter`` bound, updated ``spectrum`` across iterations,
+    applied ``goodpixelmask`` and clamped aperture bounds in Step 8, and
+    returned boolean ``is_optimal``.
+  * Fixed ``TwoDSpec.ap_trace(rescale=True)`` so ``scaling_range`` includes
+    ``1.0`` and template cross-correlation is normalized by template L2 norm,
+    preventing systematic trace drift.
 
 * Other changes:
 
@@ -55,6 +91,14 @@ Version 0.6.0
     reflect supported Python versions and dependencies.
   * GitHub Actions tests use supported macOS 15/26 and Ubuntu 24.04/26.04
     runner images.
+  * Added ``setup.py`` and ``numpy>=1.26`` to ``[build-system]`` requirements
+    in ``pyproject.toml`` to build the ``aspired._extraction`` C extension,
+    along with unit tests in ``test/test_extraction_unit.py``.
+  * Added reusable ``cibuildwheel`` GitHub Actions workflow
+    (``.github/workflows/build-wheels.yml``) and ``[tool.cibuildwheel]``
+    configuration to build and verify prebuilt wheels (Linux x86_64/aarch64,
+    macOS x86_64/arm64, Windows AMD64) and sdist for TestPyPI and PyPI
+    publishing.
 
 
 Version 0.5.1

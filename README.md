@@ -58,6 +58,11 @@ interactive features (`renderer`, `return_jsonstring`, `iframe` output and the
 log/linear buttons) are plotly-only; use `return_figure=True` to get the
 figure object back from either library. Static plotly exports are kept.
 
+Spectral extraction (`tophat_extraction`, `optimal_extraction_horne86`, and
+`optimal_extraction_marsh89`) is now implemented as a required C99 extension
+(`aspired._extraction`) with no pure-Python fallback, alongside cosmic-ray
+rejection, masking, and tracing bug fixes.
+
 ### Output
 13. [x] Save diagnostic plots (matplotlib or plotly, jpg/png/svg/pdf, plus interactive html with plotly).
 14. [x] Save data in FITS (with header information) or ascii (csv).
@@ -81,6 +86,7 @@ See the examples of these use cases at [aspired-example](https://github.com/cyla
 
 ## Installation
 Instructions can be found [here](https://aspired.readthedocs.io/en/latest/installation/pip.html).
+Prebuilt wheels are published on PyPI for Linux, macOS, and Windows. Installing from source requires a C99 compiler (e.g. GCC, Clang, or MSVC) to build the required `aspired._extraction` C extension (installation fails if compilation fails); `pip` automatically fetches the required NumPy build headers via `pyproject.toml`.
 
 ## Reporting issues/feature requests
 Please use the [issue tracker](https://github.com/cylammarco/ASPIRED/issues) to report any issues or support questions.

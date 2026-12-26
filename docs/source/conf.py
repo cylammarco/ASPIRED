@@ -88,6 +88,7 @@ apidoc_args = [
 ]
 
 autodoc_mock_imports = [
+    "aspired._extraction",
     "astropy",
     "astroscrappy",
     "ccdproc",

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77"]
+requires = ["setuptools>=77", "numpy>=1.26"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -70,3 +70,13 @@ branch = true
 source = ["aspired"]
 data_file = ".coverage"
 omit = ["*/__init__.py"]
+
+[tool.cibuildwheel]
+build = ["cp310-*", "cp311-*", "cp312-*", "cp313-*", "cp314-*"]
+skip = ["*-win32", "*-manylinux_i686", "*-musllinux*"]
+test-requires = ["pytest"]
+test-command = "python -c \"import aspired._extraction\" && pytest {project}/test/test_extraction_unit.py"
+test-skip = ["cp313-win*", "cp314-win*"]
+
+[tool.cibuildwheel.environment]
+MPLBACKEND = "Agg"
