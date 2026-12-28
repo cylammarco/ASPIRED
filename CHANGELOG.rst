@@ -76,6 +76,19 @@ Version 0.6.0
   * Fixed ``TwoDSpec.ap_trace(rescale=True)`` so ``scaling_range`` includes
     ``1.0`` and template cross-correlation is normalized by template L2 norm,
     preventing systematic trace drift.
+  * Improved ``FluxCalibration.get_sensitivity()`` for spectra and throughput
+    curves with sharp absorption lines or broad features with rapid edge
+    changes: stopped pre-smoothing observed counts with LOWESS before dividing
+    by the literature template; added literature bandpass parsing
+    (``standard_bandpass``) with flux-conserving bandpass integration for
+    coarse tables, automatic Gaussian LSF matching (``match_lsf=True``) for
+    finer templates, direct exclusion of ``mask_range`` intervals,
+    edge-preserving adaptive penalized B-spline fitting (with multi-scale
+    Hampel spike rejection, Greville divided-difference penalties, GCV
+    smoothing selection, and IRLS adaptive curvature weights), shape-preserving
+    PCHIP (``method="pchip"`` and sparse/unsmoothed fallback), robust
+    normalized Chebyshev polynomials (``method="polynomial"``), monotonic
+    standard sorting, and smooth linear edge extrapolation.
 
 * Other changes:
 

@@ -70,11 +70,34 @@ Sensitivity Curve
 
   Sensitivity curves can only be computed if both the standard and observations are wavelength calibrated.
 
-The sensitivity curve is the ratio of the real flux from the standard and the photoelectron count from the observation.
-The higher resolution among the template and the observation is resampled to match the lower resolution one.
-The template is divided by the continuum (with a lowess function) of the observed spectrum to generate the sensitivity curve which is
-then interpolated by the ``scipy.interpolate.interp1d()``. A `Satvisky Golay smoothing
-<https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.savgol_filter.html>`_ can be applied before the interpolation.
+The sensitivity curve is the ratio of the literature flux from the standard star
+to the observed count rate, fitted in ``log10(sensitivity)`` space so that
+multiplicative flux scaling is preserved. Rather than smoothing the observed
+counts before dividing (which distorts absorption lines and steep feature
+edges), ASPIRED matches the observed spectrum and template directly:
+
+- When the literature standard is coarser than the observation, observed counts
+  are averaged with exact pixel-overlap integration over the standard table's
+  recorded bandpass widths (avoiding nearby absorption lines and preserving
+  boundary knots).
+- When the literature template is finer than the observation and ``smooth=True``
+  with ``match_lsf=True``, the template is automatically Gaussian-broadened to
+  match the observed instrumental line-spread function before flux-conserving
+  resampling with ``spectresc.spectres()``.
+- On dense grids with ``method="interpolate"`` and ``smooth=True``, the
+  ``log10(sensitivity)`` curve is fitted with an edge-preserving adaptive
+  penalized B-spline: multi-scale Hampel filtering (with linear boundary
+  extrapolation) and template gradient/curvature weighting suppress sharp
+  absorption-line residuals, cosmic rays, and unmasked telluric bumps, while
+  GCV-selected smoothing with IRLS adaptive curvature penalties tracks rapid
+  changes at the edges of broad instrumental features (such as dichroic edges
+  or steep blue/red cutoffs) without ringing.
+- On sparse continuum-bandpass tables (or with ``method="pchip"`` or
+  ``smooth=False``), shape-preserving PCHIP interpolation avoids spline
+  overshoot. With ``method="polynomial"``, a numerically well-conditioned
+  Chebyshev polynomial is fitted on the normalized wavelength domain with
+  robust IRLS weighting. All methods use smooth linear extrapolation outside
+  the measured wavelength bounds.
 
 The standard observation is corrected to airmass 1.0 before the sensitivity
 curve is computed. ASPIRED uses the effective airmass from the spectrum, which
@@ -95,9 +118,112 @@ set the standard airmass before computing the sensitivity curve instead.
 
 .. image:: ../_static/fig_06_flux_calibration_diagnostics.jpg
 
+Comparison: Version <0.6 vs >=0.6
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In ASPIRED version ``<0.6``, ``FluxCalibration.get_sensitivity()`` applied
+``lowess(frac=0.1)`` to the observed counts before dividing by the literature
+template, resampled onto coarse tables with midpoint-to-midpoint ``spectres``
+(ignoring literature bandpass widths), patched ``mask_range`` with a 3-pixel
+linear chord, and interpolated ``log10(sensitivity)`` with an exact cubic
+spline (``splrep`` with ``s=0``). When the standard star or spectrograph
+throughput varied rapidly—due to sharp or broad absorption lines, a Balmer
+jump, resolution mismatch, or steep instrumental passband edges—this imprinted
+15–66% artifacts into the sensitivity curve and caused 14×–250× cubic
+extrapolation blow-ups near the wavelength boundaries.
+
+From version ``>=0.6``, matching is performed directly in ``log10(sensitivity)``
+space using bandpass-overlap integration or automatic Gaussian LSF matching,
+direct telluric exclusion, multi-scale Hampel outlier rejection, and
+edge-preserving adaptive penalized B-spline / PCHIP / Chebyshev fitting with
+linear edge extrapolation. The
+:download:`sensitivity comparison script <../../../other_scripts/sensitivity_comparison_demo.py>`
+reproduces the figures below from the repository root with:
+
+.. code-block:: bash
+
+  python other_scripts/sensitivity_comparison_demo.py
+
+.. list-table:: Sensitivity error comparison (version ``<0.6`` vs ``>=0.6``)
+   :header-rows: 1
+   :widths: 44 14 14 14 14
+
+   * - Test scenario
+     - ``<0.6`` p95
+     - ``<0.6`` max
+     - ``>=0.6`` p95
+     - ``>=0.6`` max
+   * - GD 71 (``esowdstan``, broad WD Balmer lines)
+     - 8.49%
+     - 29.66%
+     - 1.69%
+     - 3.57%
+   * - EG 274 (``esoxshooter``, 180× LSF mismatch)
+     - 13.38%
+     - 47.80%
+     - 1.72%
+     - 3.68%
+   * - Vega (``esowdstan``, Balmer jump + deep lines)
+     - 15.80%
+     - 21.32%
+     - 0.57%
+     - 2.31%
+   * - Broad flat-top passband (50–60 Å steep edges)
+     - 26.46%
+     - 60.32%
+     - 0.92%
+     - 2.15%
+   * - Ultra-steep 20 Å dichroic step (+60%)
+     - 11.89%
+     - 29.42%
+     - 1.81%
+     - 4.09%
+   * - Narrow lines + 250 Å steep-edge trough (+2 Å shift)
+     - 31.71%
+     - 66.06%
+     - 1.39%
+     - 5.20%
+   * - GD 71 + 3 Å wavelength offset
+     - 7.61%
+     - 29.52%
+     - 1.89%
+     - 3.82%
+   * - GD 71 low S/N (SNR = 15)
+     - 7.26%
+     - 28.58%
+     - 3.15%
+     - 5.08%
+
+On resolved standard templates with strong Balmer absorption lines, large
+template-to-instrument resolution mismatch, or a sharp Balmer jump, version
+``>=0.6`` eliminates the 20–48% absorption-line spikes present in version
+``<0.6`` and keeps residuals within the ±2% band across the continuum:
+
+.. image:: ../_static/fig_09_sensitivity_absorption_features.png
+
+Across rapid instrumental transitions (50–60 Å passband cutoffs and a 20 Å
+dichroic cliff) and broad 250 Å flat-bottom absorption troughs with steep
+12 Å edges, adaptive curvature penalties follow steep throughput edges without
+ringing while rejecting sharp line cores and wavelength-shift dipoles:
+
+.. image:: ../_static/fig_10_sensitivity_rapid_edges.png
+
+On the real SPRAT test-case spectra (``Hiltner 102`` calibrated against Stone
+1977 ``ingsto`` 49/98 Å bandpasses, applied to ``LHS 6328``), bandpass-overlap
+integration rescues the 3704 Å and 8090 Å edge knots, leave-one-out checking
+rejects the noisy 3862 Å knot, and linear edge extrapolation eliminates the
+version ``<0.6`` blue- and red-edge blow-ups:
+
+.. image:: ../_static/fig_11_sensitivity_sprat_hiltner102.png
+
+Under 3 Å wavelength offsets, low S/N, and unmasked cosmic rays or H₂O bands,
+version ``>=0.6`` remains stable; panel (d) also illustrates why the default
+adaptive P-spline (``method="interpolate"``) tracks localized steep dichroic
+edges better than global Chebyshev polynomials or unsmoothed PCHIP:
+
+.. image:: ../_static/fig_12_sensitivity_robustness.png
+
 Masking
 -------
 Wavelength ranges can be masked when computing the sensitivity curve, for example, over the range of Telluric absorption lines.
-The deafult masking ranges are 6850-6960, 7575-7700, 8925-9050 and 9265-9750 A. Then, 5 pixel on both side of the maskes will be
-linearly interpolated to replace the masked values. They will then be replaced by the interpolated cvalues. All these numbers be customised.
+The default masking ranges are 6850--6960 and 7580--7700 A. Pixels inside the masked ranges are excluded directly from the sensitivity fit so that the smooth sensitivity curve bridges telluric gaps without introducing linear-patching kinks. All masking ranges can be customised via ``mask_range``.
 The telluric mask provided can also be used to derive the telluric profile and then perform the telluric absorption correction.
