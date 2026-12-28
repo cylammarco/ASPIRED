@@ -63,6 +63,12 @@ Spectral extraction (`tophat_extraction`, `optimal_extraction_horne86`, and
 (`aspired._extraction`) with no pure-Python fallback, alongside cosmic-ray
 rejection, masking, and tracing bug fixes.
 
+Flux calibration (`FluxCalibration.get_sensitivity()`) now performs bandpass-aware
+integration, automatic LSF resolution matching, multi-scale Hampel outlier
+rejection, and edge-preserving adaptive penalized B-spline / PCHIP / Chebyshev
+fitting in `log10(sensitivity)` space with linear edge extrapolation, accurately
+handling sharp absorption lines and rapid edges of broad features.
+
 ### Output
 13. [x] Save diagnostic plots (matplotlib or plotly, jpg/png/svg/pdf, plus interactive html with plotly).
 14. [x] Save data in FITS (with header information) or ascii (csv).

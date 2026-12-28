@@ -3763,6 +3763,8 @@ class OneDSpec:
         sens_deg: int = 7,
         use_continuum: bool = False,
         airmass_keyword: str = "AIRMASS",
+        match_lsf: bool = True,
+        smoothing: float = None,
         **kwargs,
     ):
         """
@@ -3771,38 +3773,46 @@ class OneDSpec:
         k: integer [1,2,3,4,5 only]
             The order of the spline.
         method: str (Default: 'interpolate')
-            This should be either 'interpolate' of 'polynomial'. Note that the
-            polynomial is computed from the interpolated function. The
-            default is interpolate because it is much more stable at the
-            wavelength limits of a spectrum in an automated system.
+            Fitting method: ``'interpolate'`` (adaptive edge-preserving
+            penalized B-spline on dense grids, shape-preserving PCHIP on
+            sparse grids or when ``smooth=False``), ``'pchip'``
+            (shape-preserving cubic Hermite interpolation), or
+            ``'polynomial'`` (robust Chebyshev polynomial).
         mask_range: None or list of list
-            (Default: 6850-6960, 7575-7700, 8925-9050)
-            Masking out regions not suitable for fitting the sensitivity curve.
-            None for no mask. List of list has the pattern
-            [[min1, max1], [min2, max2],...]
+            (Default: 6850-6960, 7580-7700)
+            Wavelength ranges (in Angstrom) excluded when fitting the
+            sensitivity curve. None for no mask. List of lists has the pattern
+            ``[[min1, max1], [min2, max2], ...]``.
         mask_fit_order: int (Default: 1)
-            Order of polynomial to be fitted over the masked regions
+            Retained for backward compatibility.
         mask_fit_size: int (Default: 5)
-            Number of "pixels" to be fitted on each side of the masked regions.
+            Retained for backward compatibility.
         smooth: bool (Default: True)
-            set to smooth the input spectrum with a lowess function with
-            statsmodels
+            When True, apply LSF matching (if ``match_lsf=True``), multi-scale
+            Hampel outlier rejection, and adaptive smoothing in
+            ``log10(sensitivity)`` space.
         return_function: bool (Default: False)
             Set to True to return the callable function of the sensitivity
             curve.
         sens_deg: int (Default: 7)
-            The degree of polynomial of the sensitivity curve, only used if
-            the method is 'polynomial'.
+            The degree of the Chebyshev polynomial, only used if
+            ``method='polynomial'``.
         use_continuum: bool (Default: False)
             Set to True to use continuum for finding the sensitivity function.
-            If used, the smoothing filter will be applied on the continuum.
         airmass_keyword: str (Default: 'AIRMASS')
             Header keyword used to read the standard observation's airmass
             when its effective airmass has not been set directly.
+        match_lsf: bool (Default: True)
+            When True (and ``smooth=True`` and ``use_continuum=False``),
+            automatically broaden a finer literature template to match the
+            observed instrumental LSF before resampling.
+        smoothing: float or None (Default: None)
+            Optional multiplicative scaling factor applied to the
+            GCV-selected spline smoothing penalty. ``None`` uses automatic
+            GCV selection.
         **kwargs:
-            keyword arguments for passing to the LOWESS function for getting
-            the continuum, see
-            `statsmodels.nonparametric.smoothers_lowess.lowess()`
+            Optional extra keyword arguments recorded in spectrum smoothing
+            metadata for backward compatibility.
 
         """
 
@@ -3845,6 +3855,8 @@ class OneDSpec:
                 use_continuum=use_continuum,
                 airmass=standard_airmass,
                 extinction_func=self.extinction_func,
+                match_lsf=match_lsf,
+                smoothing=smoothing,
                 **kwargs,
             )
             self.logger.info("Sensitivity curve computed.")

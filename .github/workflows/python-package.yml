@@ -63,6 +63,8 @@ jobs:
 
   wheels:
     uses: ./.github/workflows/build-wheels.yml
+    with:
+      version_suffix: .dev${{ github.run_number }}
 
   upload_pypi:
     needs: [build, wheels]
